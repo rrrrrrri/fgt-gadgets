@@ -27,6 +27,9 @@ def report_progress(
     completed: int | None = None,
     total: int | None = None,
 ) -> None:
-    """Send one event when a progress callback is configured."""
+    """Send one event when configured, isolating output-stream OSError failures."""
     if callback is not None:
-        callback(ProgressEvent(stage, message, completed, total))
+        try:
+            callback(ProgressEvent(stage, message, completed, total))
+        except OSError:
+            pass

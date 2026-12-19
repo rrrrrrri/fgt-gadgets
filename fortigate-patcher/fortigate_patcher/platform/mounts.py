@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from fortigate_patcher.domain.errors import PlatformError
+from fortigate_patcher.domain.errors import MountCleanupError
 
 from .process import Runner
 
@@ -15,7 +14,7 @@ JOURNALED_EXT_FILESYSTEMS = frozenset({"ext3", "ext4"})
 
 
 class MountManager:
-    """Mount block devices and guarantee best-effort unmount on every exit path."""
+    """Mount block devices and preserve unmount failures on every exit path."""
 
     def __init__(self, runner: Runner) -> None:
         """Create a mount manager backed by an injectable command runner."""
@@ -42,36 +41,37 @@ class MountManager:
             arguments.extend(("-o", ",".join(options)))
         arguments.extend((device, mountpoint))
         mounted = False
+        body_error: BaseException | None = None
         try:
             self._runner.run(arguments)
             mounted = True
             yield mountpoint
+        except BaseException as exc:
+            body_error = exc
+            raise
         finally:
-            active_exception = sys.exc_info()[0] is not None
-            cleanup_error: Exception | None = None
+            cleanup_error: BaseException | None = None
             if mounted:
                 try:
                     self._runner.run([self._runner.require("umount"), mountpoint])
-                except Exception as exc:  # preserve the body exception when present
+                # Even an interrupted unmount must block automatic recovery.
+                except BaseException as exc:  # noqa: BLE001
                     cleanup_error = exc
-            try:
-                mountpoint.rmdir()
-            except OSError:
-                pass
-            if cleanup_error is not None and not active_exception:
-                raise PlatformError(
-                    f"failed to unmount {mountpoint}: {cleanup_error}"
+            if cleanup_error is None:
+                try:
+                    mountpoint.rmdir()
+                except OSError:
+                    pass
+            elif body_error is not None:
+                raise MountCleanupError(
+                    f"failed to unmount {mountpoint} after error ({body_error}): {cleanup_error}",
+                    mountpoint=mountpoint,
+                    original_error=body_error,
+                    cleanup_error=cleanup_error,
+                ) from body_error
+            else:
+                raise MountCleanupError(
+                    f"failed to unmount {mountpoint}: {cleanup_error}",
+                    mountpoint=mountpoint,
+                    cleanup_error=cleanup_error,
                 ) from cleanup_error
-
-    def unmount_partitions(self, partitions: Sequence[Path]) -> None:
-        """Unmount every mount target for the supplied partitions."""
-        findmnt = self._runner.require("findmnt")
-        umount = self._runner.require("umount")
-        for partition in partitions:
-            result = self._runner.run(
-                [findmnt, "-rn", "-S", partition, "-o", "TARGET"],
-                allowed_returncodes=(0, 1),
-            )
-            targets = [Path(line) for line in result.stdout.splitlines() if line.strip()]
-            for target in reversed(targets):
-                self._runner.run([umount, target])

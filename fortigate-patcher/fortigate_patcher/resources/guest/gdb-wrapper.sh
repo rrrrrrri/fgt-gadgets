@@ -6,7 +6,7 @@
 bb=/bin/busybox
 media=/tmp/fortigdb-media
 runtime=$media/gdb-runtime
-expected=b706f527a529963aef42da46932d97b9189c41c2565b56804718783d70fd0b45
+expected=@@DEBUG_RUNTIME_SHA256@@
 ready=$runtime/.runtime-sha256
 
 case ${0##*/} in

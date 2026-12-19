@@ -139,8 +139,8 @@ def replace_kernel_piggy(flatkc: bytes, piggy: KernelPiggy, kernel: bytes) -> by
     return bytes(output)
 
 
-def patch_flatkc(flatkc: bytes, profile: FirmwareProfile) -> bytes:
-    """Apply a profile's guarded kernel patches and enforce golden hashes."""
+def patch_flatkc_with_kernel(flatkc: bytes, profile: FirmwareProfile) -> tuple[bytes, bytes]:
+    """Apply a profile's guarded kernel patches and return (patched_flatkc, patched_kernel)."""
     piggy = locate_kernel_piggy(flatkc)
     kernel = piggy.decompressed
     for patch in profile.kernel_patches:
@@ -150,6 +150,12 @@ def patch_flatkc(flatkc: bytes, profile: FirmwareProfile) -> bytes:
     output = replace_kernel_piggy(flatkc, piggy, kernel)
     if sha256_bytes(output) != profile.expected_patched_flatkc_sha256:
         raise FirmwareError("patched flatkc fingerprint mismatch")
+    return output, kernel
+
+
+def patch_flatkc(flatkc: bytes, profile: FirmwareProfile) -> bytes:
+    """Apply a profile's guarded kernel patches and enforce golden hashes."""
+    output, _ = patch_flatkc_with_kernel(flatkc, profile)
     return output
 
 

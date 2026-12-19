@@ -23,6 +23,12 @@ index_right_shift = 5
 flatkc = "flatkc_p"
 rootfs = "rootfs_p.gz"
 
+[license]
+adapter = "fortios-vm-license-v2"
+output = "etc/vm.lic"
+sku = "FGVMUL"
+contract = "AVDB:1:20200101:20991231,NIDS:1:20200101:20991231,FURL:1:20200101:20991231,FMWR:1:20200101:20991231,SPAM:1:20200101:20991231,DLDB:1:20200101:20991231,IOTH:1:20200101:20991231,ISSS:1:20200101:20991231,ZHVO:1:20200101:20991231,FGSA:1:20200101:20991231,SWNM:1:20200101:20991231,SWOS:1:20200101:20991231"
+
 [grub]
 kernel_args = "ro panic=5 endbase=0xA0000 console=ttyS0,115200 earlyprintk=serial,ttyS0,115200 root=/dev/ram0 ramdisk_size=65536 maxcpus=2147483647 ignore_loglevel"
 
@@ -56,7 +62,7 @@ patched_flatkc_sha256 = "e73664660b950cce957dd17914faeabfd53078491e01c18877e3d36
 "bin/init" = "f8001f56d1ce08639b30aa16e735b1e724bd4dbef56254749d7778fea9827b58"
 "lib/libncfg.so" = "7f69ac46a91db8c9a042334f90769e7010ce7132b533bd039103e05e3238d2ea"
 "lib/libsysapi.so" = "08a7eaf7245fbc66bcc9dd2adcf2d3e680c428e0287cbd6ae01694475c29b095"
-"lib/libosapi.so" = "8927eeef960c4da7a8358f085ec55cea53906ad1e4e0f1bc6941fbbba726d0fd"
+"lib/libosapi.so" = "6c3ff5f075860c775bf939ea93d4c1b4522e31048795af5849f6bfa1e87c7205"
 
 [[userland_patches]]
 target = "sbin/init"
@@ -81,141 +87,29 @@ replacement = "b801000000c3"
 
 [[userland_patches]]
 target = "lib/libosapi.so"
-label = "licVM_GetUUID stable platform identity"
-offset = 0x85330
-expected = "554889e54157415641554154"
-replacement = "be1000000031d2e9147d0300"
+label = "license SKU whitelist bypass"
+offset = 0x91e1d
+expected = "0f85b5000000"
+replacement = "909090909090"
 
 [[userland_patches]]
 target = "lib/libosapi.so"
-label = "licvm_adjust_mem"
-offset = 0x85e70
-expected = "554889e54157"
-replacement = "b800000000c3"
+label = "license UUID binding bypass"
+offset = 0x91eb7
+expected = "7408"
+replacement = "eb08"
 
 [[userland_patches]]
 target = "lib/libosapi.so"
-label = "licVM_IsClosed"
-offset = 0x8ba00
-expected = "554889e54156"
-replacement = "b801000000c3"
+label = "license self-signed trust-result bypass"
+offset = 0xa416b
+expected = "85c07e4c"
+replacement = "eb419090"
 
 [[userland_patches]]
 target = "lib/libosapi.so"
-label = "licVM_IsPAYG"
-offset = 0x8ba70
-expected = "554889e54156"
-replacement = "b800000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "licvm_is_fgc"
-offset = 0x8bef0
-expected = "554889e54157"
-replacement = "b800000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "licvm_is_self_gen"
+label = "license self-generated marker bypass"
 offset = 0x8d670
-expected = "554889e54156"
-replacement = "b800000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "licVM_IsLicensed"
-offset = 0x8d6d0
-expected = "554889e54157"
-replacement = "b801000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "licvm_is_eval"
-offset = 0x92110
-expected = "554889e54156"
-replacement = "b800000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "licvm_set_cpu_mem_limit"
-offset = 0x92260
-expected = "554889e54157"
-replacement = "b800000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "licvm_is_unlicensed_serial"
-offset = 0x990c0
-expected = "554889e54157"
-replacement = "b800000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "licVM_Expires"
-offset = 0x99f30
-expected = "554889e54157"
-replacement = "b800000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "is_licVM_expired"
-offset = 0x9a0f0
-expected = "554889e54157"
-replacement = "b800000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "licVM_getLicModel"
-offset = 0x9a410
-expected = "554889e54156"
-replacement = "b802000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "licVM_maxCpuCnt"
-offset = 0x9a510
-expected = "554889e54157"
-replacement = "b8ffffff7fc3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "is_licVM_maxCpuCnt_unlimited"
-offset = 0x9a6d0
-expected = "554889e5488d"
-replacement = "b801000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "is_licVM_maxMem_unlimited"
-offset = 0x9a8e0
-expected = "554889e5488d"
-replacement = "b801000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "licVM_maxMem"
-offset = 0x9a920
-expected = "554889e54157"
-replacement = "b8ffffff7fc3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "licVM_IsFactoryLENC"
-offset = 0x9cf00
-expected = "554889e54156"
-replacement = "b800000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "licVM_IsFactoryUSG"
-offset = 0x9cf70
-expected = "554889e54156"
-replacement = "b800000000c3"
-
-[[userland_patches]]
-target = "lib/libosapi.so"
-label = "licVM_IsFactoryGovRAMP"
-offset = 0x9cfe0
 expected = "554889e54156"
 replacement = "b800000000c3"
 

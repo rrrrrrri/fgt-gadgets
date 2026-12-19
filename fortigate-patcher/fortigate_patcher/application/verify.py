@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from fortigate_patcher.domain.environment import EnvironmentIdentity
 from fortigate_patcher.domain.errors import VerificationError
 from fortigate_patcher.domain.manifest import (
     BUILD_MANIFEST_NAME,
@@ -13,22 +12,17 @@ from fortigate_patcher.domain.manifest import (
     load_build_manifest,
 )
 from fortigate_patcher.domain.policy import BuildPolicy, policy_from_mapping
-from fortigate_patcher.domain.progress import ProgressCallback, report_progress
 from fortigate_patcher.domain.profile import FirmwareProfile
+from fortigate_patcher.domain.progress import ProgressCallback, report_progress
+from fortigate_patcher.firmware.adapters import resolve_firmware_adapter
 from fortigate_patcher.firmware.debug_runtime import (
     DEBUG_RUNTIME_NAME,
     verify_debug_runtime_data,
 )
-from fortigate_patcher.firmware.flatkc import verify_flatkc
 from fortigate_patcher.firmware.hashing import hash_file, sha256_bytes
-from fortigate_patcher.firmware.image import (
-    extract_authorized_key,
-    verify_patched_rootfs,
-)
-from fortigate_patcher.firmware.ssh import public_key_fingerprint
 from fortigate_patcher.firmware.stock import validate_stock_tree
-
-GRUB_CONFIG_NAME = "boot/grub/grub.cfg"
+from fortigate_patcher.firmware.vm_license import verify_vm_license
+from fortigate_patcher.platform.grub import GRUB_CONFIG_NAME, render_grub_config
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,26 +36,6 @@ class VerificationResult:
     artifact_count: int
 
 
-def render_grub_config(profile: FirmwareProfile) -> bytes:
-    """Render the deterministic GRUB configuration for a profile."""
-    document = f"""set timeout=3
-set default=0
-serial --unit=0 --speed=115200
-terminal_input serial console
-terminal_output serial console
-
-menuentry \"{profile.grub_title}\" {{
-    echo \"GRUB: loading {profile.patched_flatkc_name} from partition 1 ...\"
-    linux (hd0,msdos1)/{profile.patched_flatkc_name} {profile.grub_kernel_args}
-    echo \"GRUB: loading {profile.patched_rootfs_name} from partition 4 ...\"
-    initrd (hd0,msdos4)/{profile.patched_rootfs_name}
-    echo \"GRUB: booting kernel ...\"
-    boot
-}}
-"""
-    return document.encode("ascii")
-
-
 def artifact_names(profile: FirmwareProfile, policy: BuildPolicy) -> set[str]:
     """Return the exact files represented in a build manifest."""
     names = {
@@ -72,7 +46,21 @@ def artifact_names(profile: FirmwareProfile, policy: BuildPolicy) -> set[str]:
     }
     if policy.debug.gdb or policy.debug.gdbserver:
         names.add(DEBUG_RUNTIME_NAME)
+    if profile.license_output_name is not None:
+        names.add(profile.license_output_name)
     return names
+
+
+def manifest_outputs(profile: FirmwareProfile) -> dict[str, str]:
+    """Return the profile-controlled output paths recorded in the manifest."""
+    outputs = {
+        "flatkc": profile.patched_flatkc_name,
+        "rootfs": profile.patched_rootfs_name,
+        "grub": GRUB_CONFIG_NAME,
+    }
+    if profile.license_output_name is not None:
+        outputs["license"] = profile.license_output_name
+    return outputs
 
 
 def verify_image(
@@ -101,10 +89,27 @@ def verify_image(
         raise VerificationError(
             f"build artifact set mismatch: missing={missing or 'none'} extra={extra or 'none'}"
         )
-    actual_files = {
-        path.relative_to(directory).as_posix() for path in directory.rglob("*") if path.is_file()
-    }
     expected_files = expected_artifacts | {BUILD_MANIFEST_NAME}
+    expected_dirs = {
+        parent.as_posix()
+        for name in expected_files
+        for parent in Path(name).parents
+        if parent != Path(".")
+    }
+    actual_files: set[str] = set()
+    for path in directory.rglob("*"):
+        relative = path.relative_to(directory).as_posix()
+        if path.is_symlink():
+            raise VerificationError(f"build directory contains a symlink: {relative}")
+        if path.is_dir():
+            if relative not in expected_dirs:
+                raise VerificationError(
+                    f"build directory contains an unexpected subdirectory: {relative}"
+                )
+        elif path.is_file():
+            actual_files.add(relative)
+        else:
+            raise VerificationError(f"build directory contains a non-regular entry: {relative}")
     if actual_files != expected_files:
         missing = sorted(expected_files - actual_files)
         extra = sorted(actual_files - expected_files)
@@ -125,6 +130,7 @@ def verify_image(
 
     report_progress(progress, "image.verify", "validating unchanged stock files")
     validate_stock_tree(directory, profile)
+    adapter = resolve_firmware_adapter(profile.firmware_adapter)
     stock_flatkc = (directory / "flatkc").read_bytes()
     patched_flatkc = (directory / profile.patched_flatkc_name).read_bytes()
     protected_rootfs = (directory / profile.patched_rootfs_name).read_bytes()
@@ -133,30 +139,28 @@ def verify_image(
     if protected_rootfs == (directory / "rootfs.gz").read_bytes():
         raise VerificationError("patched rootfs unexpectedly equals stock rootfs")
     report_progress(progress, "image.verify", "verifying patched kernel invariants")
-    kernel = verify_flatkc(patched_flatkc, profile)
+    kernel = adapter.verify_flatkc(patched_flatkc, profile)
     if (directory / GRUB_CONFIG_NAME).read_bytes() != render_grub_config(profile):
         raise VerificationError("GRUB configuration does not match the selected profile")
     if policy.debug.gdb or policy.debug.gdbserver:
         report_progress(progress, "image.verify", "verifying debugger runtime")
         verify_debug_runtime_data((directory / DEBUG_RUNTIME_NAME).read_bytes())
+    if profile.license is not None:
+        report_progress(progress, "image.verify", "verifying VM-license identity")
+        verify_vm_license(
+            (directory / profile.license.output).read_bytes(),
+            profile.license,
+            manifest.environment_id,
+        )
 
     report_progress(progress, "image.verify", "verifying payload and public-key identity")
-    public_key = extract_authorized_key(protected_rootfs, stock_flatkc, profile)
-    fingerprint = public_key_fingerprint(public_key)
-    if fingerprint != manifest.client_public_key_fingerprint:
-        raise VerificationError("client public-key fingerprint differs from build manifest")
-    environment = EnvironmentIdentity(
-        environment_id=manifest.environment_id,
-        directory=Path("."),
-        client_public_key=public_key,
-        client_fingerprint=fingerprint,
-    )
-    rootfs_result = verify_patched_rootfs(
+    rootfs_result, fingerprint = adapter.verify_patched_rootfs_for_manifest(
         protected_rootfs=protected_rootfs,
         stock_flatkc=stock_flatkc,
         profile=profile,
         policy=policy,
-        environment=environment,
+        environment_id=manifest.environment_id,
+        expected_client_fingerprint=manifest.client_public_key_fingerprint,
     )
     expected_core = {
         "kernel_elf": sha256_bytes(kernel),
@@ -188,10 +192,6 @@ def _verify_manifest_identity(manifest: BuildManifest, profile: FirmwareProfile)
         or manifest.firmware_build != profile.build
     ):
         raise VerificationError("build manifest does not match the selected profile")
-    expected_outputs = {
-        "flatkc": profile.patched_flatkc_name,
-        "rootfs": profile.patched_rootfs_name,
-        "grub": GRUB_CONFIG_NAME,
-    }
+    expected_outputs = manifest_outputs(profile)
     if dict(manifest.outputs) != expected_outputs:
         raise VerificationError("build manifest output names do not match the profile")

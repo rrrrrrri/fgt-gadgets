@@ -9,18 +9,22 @@ import time
 from pathlib import Path
 from typing import TextIO
 
-from .application.build import build_image
+from .application.build import build_image, validate_build_directories
 from .application.decrypt import decrypt_rootfs_file
 from .application.disk import apply_disk_plan, create_disk_plan, restore_disk
 from .application.profiles import get_profile_registry, resolve_profile
 from .application.qemu import qemu_smoke
 from .application.verify import verify_image
-from .domain.deployment import load_deployment_plan
-from .domain.errors import FortiGatePatcherError
+from .domain.errors import FortiGatePatcherError, ReportPersistenceError
 from .domain.policy import load_policy
-from .domain.progress import ProgressCallback, ProgressEvent
 from .domain.profile import FirmwareProfile
-from .platform.credentials import CLIENT_PRIVATE_KEY, create_or_load_environment
+from .domain.progress import ProgressCallback, ProgressEvent
+from .firmware.vm_license import derive_vm_license_identity
+from .platform.credentials import (
+    CLIENT_PRIVATE_KEY,
+    create_or_load_environment,
+    default_environment_root,
+)
 from .platform.process import SubprocessRunner
 
 
@@ -100,7 +104,7 @@ def create_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the CLI and translate expected failures into a status-one diagnostic."""
+    """Return 3 for a completed operation with an unconfirmed report, 1 on failure."""
     parser = create_parser()
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     progress: ProgressCallback | None = _VerboseProgress(sys.stderr) if args.verbose else None
@@ -116,6 +120,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "qemu":
             return _qemu_command(args, progress)
         parser.error("unknown command")
+    except ReportPersistenceError as exc:
+        print(f"fortigate-patcher: warning: {exc}", file=sys.stderr)
+        return 3
     except (FortiGatePatcherError, OSError) as exc:
         print(f"fortigate-patcher: error: {exc}", file=sys.stderr)
         return 1
@@ -160,9 +167,15 @@ def _image_command(args: argparse.Namespace, progress: ProgressCallback | None) 
             f"environment: {verification.environment_id}\n"
             f"client key: {verification.client_fingerprint}"
         )
+        _print_vm_license(profile, verification.environment_id)
         return 0
     runner = SubprocessRunner(progress=progress)
     policy = load_policy(args.policy)
+    validate_build_directories(
+        args.boot_dir,
+        args.output_dir,
+        args.environment_dir if args.environment_dir is not None else default_environment_root(),
+    )
     environment = create_or_load_environment(args.environment_dir, runner)
     build = build_image(
         profile=profile,
@@ -174,6 +187,7 @@ def _image_command(args: argparse.Namespace, progress: ProgressCallback | None) 
         progress=progress,
     )
     _print_environment(environment.directory, environment.client_fingerprint, policy.ssh.port)
+    _print_vm_license(profile, environment.environment_id)
     print(f"build: {build.output_directory}\nmanifest: {build.manifest_path}")
     return 0
 
@@ -182,7 +196,7 @@ def _disk_command(args: argparse.Namespace, progress: ProgressCallback | None) -
     if args.disk_command == "plan":
         profile = resolve_profile(args.profile)
         policy = load_policy(args.policy)
-        path = create_disk_plan(
+        result = create_disk_plan(
             profile=profile,
             device=args.device,
             workspace=args.workspace,
@@ -191,35 +205,42 @@ def _disk_command(args: argparse.Namespace, progress: ProgressCallback | None) -
             environment_directory=args.environment_dir,
             progress=progress,
         )
-        plan = load_deployment_plan(path)
         _print_environment(
-            Path(plan.environment_directory),
-            plan.client_public_key_fingerprint,
-            policy.ssh.port,
+            Path(result.plan.environment_directory),
+            result.plan.client_public_key_fingerprint,
+            result.ssh_port,
         )
-        print(f"read-only deployment plan: {path}\ndisk SHA-256: {plan.device.content_sha256}")
+        _print_vm_license_fields(
+            result.vm_license_adapter,
+            result.vm_license_sku,
+            result.vm_license_serial,
+            result.vm_license_uuid,
+        )
+        print(
+            f"read-only deployment plan: {result.plan_path}\n"
+            f"disk SHA-256: {result.plan.device.content_sha256}"
+        )
         return 0
     if args.disk_command == "apply":
-        report = apply_disk_plan(
+        result = apply_disk_plan(
             plan_file=args.plan_file,
             confirm_device=args.confirm_device,
             progress=progress,
         )
-        plan = load_deployment_plan(args.plan_file)
-        report_data = json.loads(report.read_text(encoding="utf-8"))
-        manifest = json.loads(
-            (Path(plan.build_directory) / "BUILD_MANIFEST.json").read_text(encoding="utf-8")
-        )
-        port = int(manifest["policy"]["ssh"]["port"])
         _print_environment(
-            Path(plan.environment_directory),
-            plan.client_public_key_fingerprint,
-            port,
+            result.environment_directory,
+            result.client_public_key_fingerprint,
+            result.ssh_port,
         )
-        host_fingerprints = report_data.get("host_public_key_fingerprints", {})
-        for key_type, fingerprint in sorted(host_fingerprints.items()):
+        _print_vm_license_fields(
+            result.vm_license_adapter,
+            result.vm_license_sku,
+            result.vm_license_serial,
+            result.vm_license_uuid,
+        )
+        for key_type, fingerprint in sorted(result.host_public_key_fingerprints.items()):
             print(f"Dropbear {key_type} host key: {fingerprint}")
-        print(f"deployment completed and verified: {report}")
+        print(f"deployment completed and verified: {result.report_path}")
         return 0
     digest = restore_disk(
         backup=args.backup,
@@ -254,6 +275,32 @@ def _print_environment(directory: Path, fingerprint: str, port: int) -> None:
     )
 
 
+def _print_vm_license_fields(
+    adapter: str | None,
+    sku: str | None,
+    serial: str | None,
+    uuid_hex: str | None,
+) -> None:
+    if adapter is None or sku is None or serial is None or uuid_hex is None:
+        return
+    print(
+        f"VM license: adapter={adapter} sku={sku} "
+        f"serial={serial} uuid={uuid_hex}"
+    )
+
+
+def _print_vm_license(profile: FirmwareProfile, environment_id: str) -> None:
+    if profile.license is None:
+        return
+    identity = derive_vm_license_identity(environment_id, profile.license.sku)
+    _print_vm_license_fields(
+        profile.license.adapter,
+        profile.license.sku,
+        identity.serial,
+        identity.uuid_hex,
+    )
+
+
 def _add_verbose_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "-v",
@@ -271,6 +318,7 @@ class _VerboseProgress:
         self._stream = stream
         self._started = time.monotonic()
         self._broken = False
+        self.write_error: Exception | None = None
 
     def __call__(self, event: ProgressEvent) -> None:
         if self._broken:
@@ -290,8 +338,9 @@ class _VerboseProgress:
                 file=self._stream,
                 flush=True,
             )
-        except BrokenPipeError:
+        except (OSError, ValueError) as exc:
             self._broken = True
+            self.write_error = exc
 
 
 def _format_bytes(value: int) -> str:
@@ -329,6 +378,16 @@ def _profile_document(profile: FirmwareProfile) -> dict[str, object]:
             "kernel": len(profile.kernel_patches),
             "userland": sum(len(value) for value in profile.userland_patches.values()),
         },
+        "license": (
+            {
+                "adapter": profile.license.adapter,
+                "output": profile.license.output,
+                "sku": profile.license.sku,
+                "contract": profile.license.contract,
+            }
+            if profile.license is not None
+            else None
+        ),
         "outputs": {
             "flatkc": profile.patched_flatkc_name,
             "rootfs": profile.patched_rootfs_name,

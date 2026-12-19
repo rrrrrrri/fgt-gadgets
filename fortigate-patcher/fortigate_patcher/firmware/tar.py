@@ -87,8 +87,10 @@ def rewrite_bin_tar_xz(
     found_init = False
     buffer = io.BytesIO()
     try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as source:
-            with tarfile.open(fileobj=buffer, mode="w", format=source.format) as output:
+        with (
+            tarfile.open(fileobj=io.BytesIO(data), mode="r:xz") as source,
+            tarfile.open(fileobj=buffer, mode="w", format=source.format) as output,
+        ):
                 seen: set[str] = set()
                 for member in source.getmembers():
                     normalized = normalize_archive_path(member.name)

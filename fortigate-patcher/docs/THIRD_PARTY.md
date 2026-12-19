@@ -1,7 +1,8 @@
 # Third-party assets
 
-The following binary assets are bundled under `fortigate_patcher/resources/binaries/`. Runtime
-loading verifies these exact SHA-256 values before use.
+The following three binary assets are tracked under `fortigate_patcher/resources/binaries/`.
+The resource loader checks each asset against its SHA-256 in
+`fortigate_patcher/firmware/resources.py` when it reads the file.
 
 | Asset | Version/source description | SHA-256 | License/provenance |
 | --- | --- | --- | --- |
@@ -13,19 +14,31 @@ The debugger runtime's `gdbserver.real` includes the documented
 `fortios-4.19-x86-debug-register-eperm` compatibility patch at file offset `0x52690`, replacing
 eight bytes with `41833c2402733290`. Both the binary bytes and embedded manifest record are checked.
 
-The release archive omits Python bytecode caches because their code metadata retained paths from
-the runtime build host. Python sources remain available, and the embedded manifest records this
-sanitization. Distribution cryptographic libraries may contain their upstream public self-test
-fixtures and parser literals; these are package data, not generated or environment credentials.
+The debugger archive omits Python bytecode caches to avoid exposing build-host paths. The
+archive includes Python sources and records the omission in its manifest.
 
-FortiOS firmware is not included in this repository. Users must supply authorized stock media.
-Fortinet product names and firmware are the property of their respective owner. The profile hashes
-are interoperability metadata and do not contain firmware bytes.
+## Python dependency
 
-When replacing a third-party asset:
+The Python Cryptographic Authority maintains [cryptography](https://github.com/pyca/cryptography)
+under the Apache-2.0 or BSD-3-Clause license. The project declares a version range in
+[requirements.txt](../requirements.txt), not a lockfile. For reproducibility, record the exact
+Python and package versions used for each reviewed build.
 
-1. obtain it from its documented upstream or a reproducible internal build;
-2. preserve corresponding source/license obligations outside this binary-only research bundle;
-3. update this document and the compiled resource hash;
-4. perform structural validation appropriate to the asset; and
-5. regenerate `SHA256SUMS`.
+## Restricted inputs
+
+Stock FortiOS media is **not included in a Git checkout**. The profiles contain firmware hashes,
+not firmware bytes. Fortinet product names and firmware belong to their respective owners.
+
+## Source review
+
+Review the exact snapshot being shared, not the working directory. Ignore rules do not
+remove tracked files, Git history or files copied into an archive outside Git.
+
+1. Check the file list against the intended scope. Exclude private media, licenses,
+   credentials, environments, backups, local test data and working outputs.
+2. Verify each included binary against the inventory. If an asset changes, review its source,
+   license, notices and digest together. Keep the inventory and loader pins in sync.
+3. Retain the corresponding source and notices required by each license. Withhold any asset
+   whose redistribution rights are unclear.
+4. Record the revision or snapshot digest, the checks performed, their results and any skips.
+   A commit ID alone does not identify a snapshot containing uncommitted changes.

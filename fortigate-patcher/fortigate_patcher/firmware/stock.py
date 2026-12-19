@@ -23,6 +23,8 @@ def verify_db(directory: Path) -> None:
             raise TypeError
         for entry in entries:
             relative = normalize_archive_path(entry["path"].lstrip("/"))
+            if not relative:
+                raise FirmwareError(f".db contains an empty path: {entry['path']!r}")
             path = directory / relative
             if path.stat().st_size != entry["size"]:
                 raise FirmwareError(f".db size mismatch: {entry['path']}")

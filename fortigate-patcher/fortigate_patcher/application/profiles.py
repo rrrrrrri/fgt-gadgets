@@ -11,15 +11,24 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from fortigate_patcher.domain.errors import ProfileError
+from fortigate_patcher.domain.errors import FirmwareError, ProfileError
 from fortigate_patcher.domain.profile import (
     CipherSpec,
     FirmwareProfile,
+    LicenseSpec,
     OutputSpec,
     PatchSpec,
     RootfsEnvelopeSpec,
     frozen_mapping,
     validate_profile,
+)
+from fortigate_patcher.firmware.adapters import FIRMWARE_ADAPTERS
+from fortigate_patcher.firmware.cipher import CIPHER_REGISTRY
+from fortigate_patcher.firmware.rootfs import ENVELOPE_ADAPTERS
+from fortigate_patcher.firmware.stock import MANIFEST_STRATEGIES
+from fortigate_patcher.firmware.vm_license import (
+    LICENSE_ADAPTERS,
+    validate_vm_license_contract,
 )
 
 PROFILE_PACKAGE = "fortigate_patcher.profiles"
@@ -35,6 +44,13 @@ def _table(document: Mapping[str, Any], key: str, source: str) -> Mapping[str, A
 def _string(document: Mapping[str, Any], key: str, source: str) -> str:
     value = document.get(key)
     if not isinstance(value, str):
+        raise ProfileError(f"{source}: {key} must be a string")
+    return value
+
+
+def _optional_string(document: Mapping[str, Any], key: str, source: str) -> str | None:
+    value = document.get(key)
+    if value is not None and not isinstance(value, str):
         raise ProfileError(f"{source}: {key} must be a string")
     return value
 
@@ -70,11 +86,19 @@ def _hex_bytes(document: Mapping[str, Any], key: str, source: str) -> bytes:
         raise ProfileError(f"{source}: {key} is not hexadecimal bytes") from exc
 
 
-def _patch(document: Mapping[str, Any], source: str) -> PatchSpec:
-    allowed = {"target", "label", "offset", "expected", "replacement"}
+def _check_allowed_keys(
+    document: Mapping[str, Any], allowed: set[str], section: str, source: str
+) -> None:
     extra = sorted(set(document) - allowed)
     if extra:
-        raise ProfileError(f"{source}: unknown patch fields: {', '.join(extra)}")
+        raise ProfileError(f"{source}: unknown {section} fields: {', '.join(extra)}")
+
+
+def _patch(document: Mapping[str, Any], source: str, *, allow_target: bool) -> PatchSpec:
+    allowed = {"label", "offset", "expected", "replacement"}
+    if allow_target:
+        allowed.add("target")
+    _check_allowed_keys(document, allowed, "patch", source)
     return PatchSpec(
         label=_string(document, "label", source),
         offset_or_va=_integer(document, "offset", source),
@@ -107,6 +131,7 @@ def profile_from_mapping(document: Mapping[str, Any], source: str = "<memory>") 
         "rootfs_envelope",
         "cipher",
         "outputs",
+        "license",
         "grub",
         "stock",
         "invariants",
@@ -123,15 +148,50 @@ def profile_from_mapping(document: Mapping[str, Any], source: str = "<memory>") 
     grub_data = _table(document, "grub", source)
     stock_data = _table(document, "stock", source)
     invariant_data = _table(document, "invariants", source)
+    _check_allowed_keys(
+        envelope_data,
+        {
+            "adapter",
+            "public_key_blob_va",
+            "public_key_blob_length",
+            "public_key_xor_va",
+            "public_key_xor_length",
+            "signature_length",
+        },
+        "rootfs_envelope",
+        source,
+    )
+    _check_allowed_keys(
+        cipher_data,
+        {"algorithm", "carry_ksa_accumulator", "index_left_shift", "index_right_shift"},
+        "cipher",
+        source,
+    )
+    _check_allowed_keys(output_data, {"flatkc", "rootfs"}, "outputs", source)
+    _check_allowed_keys(grub_data, {"kernel_args"}, "grub", source)
+    _check_allowed_keys(stock_data, {"files"}, "stock", source)
+    _check_allowed_keys(
+        invariant_data,
+        {"original", "patched", "patched_kernel_sha256", "patched_flatkc_sha256"},
+        "invariants",
+        source,
+    )
+    license_data = document.get("license")
+    if license_data is not None and not isinstance(license_data, dict):
+        raise ProfileError(f"{source}: license must be a TOML table")
+    if license_data is not None:
+        _check_allowed_keys(
+            license_data, {"adapter", "output", "sku", "contract"}, "license", source
+        )
 
     grouped: defaultdict[str, list[PatchSpec]] = defaultdict(list)
     for index, item in enumerate(_patch_list(document, "userland_patches", source)):
         patch_source = f"{source}: userland_patches[{index}]"
         target = _string(item, "target", patch_source)
-        grouped[target].append(_patch(item, patch_source))
+        grouped[target].append(_patch(item, patch_source, allow_target=True))
     userland = frozen_mapping({target: tuple(patches) for target, patches in grouped.items()})
     kernel = tuple(
-        _patch(item, f"{source}: kernel_patches[{index}]")
+        _patch(item, f"{source}: kernel_patches[{index}]", allow_target=False)
         for index, item in enumerate(_patch_list(document, "kernel_patches", source))
     )
 
@@ -167,10 +227,46 @@ def profile_from_mapping(document: Mapping[str, Any], source: str = "<memory>") 
             flatkc=_string(output_data, "flatkc", source),
             rootfs=_string(output_data, "rootfs", source),
         ),
+        license=(
+            LicenseSpec(
+                adapter=_string(license_data, "adapter", source),
+                output=_string(license_data, "output", source),
+                sku=_string(license_data, "sku", source),
+                contract=_optional_string(license_data, "contract", source),
+            )
+            if license_data is not None
+            else None
+        ),
         grub_kernel_args=_string(grub_data, "kernel_args", source),
     )
     validate_profile(profile, source)
+    _validate_profile_adapters(profile, source)
     return profile
+
+
+def _validate_profile_adapters(profile: FirmwareProfile, source: str = "<unknown>") -> None:
+    if profile.firmware_adapter not in FIRMWARE_ADAPTERS:
+        raise ProfileError(f"{source}: unsupported firmware adapter {profile.firmware_adapter!r}")
+    if profile.manifest_strategy not in MANIFEST_STRATEGIES:
+        raise ProfileError(
+            f"{source}: unsupported manifest strategy {profile.manifest_strategy!r}"
+        )
+    if profile.rootfs_envelope.adapter not in ENVELOPE_ADAPTERS:
+        raise ProfileError(
+            f"{source}: unsupported rootfs envelope adapter {profile.rootfs_envelope.adapter!r}"
+        )
+    if profile.cipher.algorithm not in CIPHER_REGISTRY:
+        raise ProfileError(f"{source}: unsupported cipher algorithm {profile.cipher.algorithm!r}")
+    if profile.license is not None:
+        if profile.license.adapter not in LICENSE_ADAPTERS:
+            raise ProfileError(
+                f"{source}: unsupported VM-license adapter {profile.license.adapter!r}"
+            )
+        if profile.license.contract is not None:
+            try:
+                validate_vm_license_contract(profile.license.contract)
+            except FirmwareError as exc:
+                raise ProfileError(f"{source}: {exc}") from exc
 
 
 def load_profile_text(text: str, source: str = "<memory>") -> FirmwareProfile:
@@ -219,6 +315,7 @@ class ProfileRegistry:
         identifiers: set[str] = set()
         for profile in values:
             validate_profile(profile)
+            _validate_profile_adapters(profile, profile.profile_id)
             if profile.profile_id in identifiers:
                 raise ProfileError(f"duplicate profile ID: {profile.profile_id}")
             identifiers.add(profile.profile_id)

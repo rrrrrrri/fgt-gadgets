@@ -6,6 +6,7 @@ import json
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from .errors import PlanError
@@ -129,9 +130,29 @@ def load_deployment_plan(path: Path) -> DeploymentPlan:
         "paths",
         "operations",
     }
-    if set(root) != required or root.get("schema_version") != DEPLOYMENT_PLAN_SCHEMA_VERSION:
+    if (
+        set(root) != required
+        or isinstance(root.get("schema_version"), bool)
+        or root.get("schema_version") != DEPLOYMENT_PLAN_SCHEMA_VERSION
+    ):
         raise PlanError("deployment plan has an unsupported schema or field set")
     device_data = _mapping(root["device"], "device")
+    _require_keys(
+        device_data,
+        {
+            "path",
+            "major_minor",
+            "size_bytes",
+            "sector_size",
+            "model",
+            "serial",
+            "wwn",
+            "content_sha256",
+            "partition_table_sha256",
+            "partitions",
+        },
+        "device",
+    )
     partition_values = device_data.get("partitions")
     if not isinstance(partition_values, list):
         raise PlanError("deployment plan device partitions must be an array")
@@ -149,6 +170,19 @@ def load_deployment_plan(path: Path) -> DeploymentPlan:
         partitions=partitions,
     )
     layout_data = _mapping(root["layout"], "layout")
+    _require_keys(
+        layout_data,
+        {
+            "partition2_start",
+            "partition2_current_size",
+            "partition2_new_size",
+            "partition2_resize_mib",
+            "partition4_start",
+            "partition4_size",
+            "reuse_partition4",
+        },
+        "layout",
+    )
     resize = layout_data.get("partition2_resize_mib")
     if resize is not None and (not isinstance(resize, int) or isinstance(resize, bool)):
         raise PlanError("partition2_resize_mib must be an integer or null")
@@ -166,7 +200,17 @@ def load_deployment_plan(path: Path) -> DeploymentPlan:
     )
     fingerprints = _string_mapping(_mapping(root["stock_fingerprints"], "stock_fingerprints"))
     environment = _mapping(root["environment"], "environment")
+    _require_keys(
+        environment,
+        {"id", "client_public_key_fingerprint", "directory"},
+        "environment",
+    )
     paths = _mapping(root["paths"], "paths")
+    _require_keys(
+        paths,
+        {"build_directory", "backup_directory", "backup_image"},
+        "paths",
+    )
     operations_value = root["operations"]
     if not isinstance(operations_value, list) or not all(
         isinstance(value, str) and value for value in operations_value
@@ -202,6 +246,11 @@ def load_deployment_plan(path: Path) -> DeploymentPlan:
 
 def _parse_partition(value: Any) -> PlannedPartition:
     document = _mapping(value, "partition")
+    _require_keys(
+        document,
+        {"number", "path", "start_sector", "size_bytes", "filesystem", "label"},
+        "partition",
+    )
     filesystem = document.get("filesystem")
     label = document.get("label")
     if filesystem is not None and not isinstance(filesystem, str):
@@ -238,10 +287,15 @@ def _integer(document: Mapping[str, Any], key: str) -> int:
     return value
 
 
+def _require_keys(document: Mapping[str, Any], expected: set[str], label: str) -> None:
+    if set(document) != expected:
+        raise PlanError(f"deployment plan {label} has an unexpected field set")
+
+
 def _string_mapping(document: Mapping[str, Any]) -> Mapping[str, str]:
     result: dict[str, str] = {}
     for key, value in document.items():
         if not isinstance(key, str) or not isinstance(value, str):
             raise PlanError("deployment plan mapping must contain strings")
         result[key] = value
-    return result
+    return MappingProxyType(result)

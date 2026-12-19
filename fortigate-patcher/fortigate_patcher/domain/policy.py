@@ -121,7 +121,7 @@ def policy_from_mapping(document: Mapping[str, Any]) -> BuildPolicy:
     if extra:
         raise ProfileError(f"unknown policy fields: {', '.join(extra)}")
     schema_version = document.get("schema_version", POLICY_SCHEMA_VERSION)
-    if schema_version != POLICY_SCHEMA_VERSION:
+    if isinstance(schema_version, bool) or schema_version != POLICY_SCHEMA_VERSION:
         raise ProfileError(f"unsupported policy schema: {schema_version!r}")
 
     ssh_data = _table(document, "ssh")
@@ -181,9 +181,14 @@ def validate_policy(policy: BuildPolicy) -> None:
         ports.append(policy.unsafe.reverse_port)
     if any(port < 1 or port > 65535 for port in ports):
         raise ProfileError("policy ports must be in the range 1..65535")
-    if not policy.network.interface or any(
-        character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
-        for character in policy.network.interface
+    if (
+        not policy.network.interface
+        or policy.network.interface in {".", ".."}
+        or policy.network.interface.startswith("-")
+        or any(
+            character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-"
+            for character in policy.network.interface
+        )
     ):
         raise ProfileError("network interface contains unsafe characters")
     requested_unsafe = (
@@ -195,9 +200,12 @@ def validate_policy(policy: BuildPolicy) -> None:
         not policy.unsafe.reverse_host or policy.unsafe.reverse_port is None
     ):
         raise ProfileError("reverse shell requires reverse_host and reverse_port")
-    if policy.unsafe.reverse_host and any(
-        character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-"
-        for character in policy.unsafe.reverse_host
+    if policy.unsafe.reverse_host and (
+        policy.unsafe.reverse_host.startswith("-")
+        or any(
+            character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:-"
+            for character in policy.unsafe.reverse_host
+        )
     ):
         raise ProfileError("reverse-shell destination contains unsafe characters")
 

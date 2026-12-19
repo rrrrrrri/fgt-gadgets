@@ -89,10 +89,17 @@ def load_build_manifest(path: Path) -> BuildManifest:
     }
     if set(document) != required:
         raise VerificationError("build manifest has an unexpected field set")
-    if document["schema_version"] != BUILD_MANIFEST_SCHEMA_VERSION:
+    if (
+        isinstance(document["schema_version"], bool)
+        or document["schema_version"] != BUILD_MANIFEST_SCHEMA_VERSION
+    ):
         raise VerificationError("unsupported build-manifest schema")
     profile = _mapping(document["profile"], "profile")
+    if set(profile) != {"id", "fortios_version", "build"}:
+        raise VerificationError("build manifest profile has an unexpected field set")
     environment = _mapping(document["environment"], "environment")
+    if set(environment) != {"id", "client_public_key_fingerprint"}:
+        raise VerificationError("build manifest environment has an unexpected field set")
     policy = _mapping(document["policy"], "policy")
     outputs = _string_mapping(_mapping(document["outputs"], "outputs"), "outputs")
     core = _string_mapping(

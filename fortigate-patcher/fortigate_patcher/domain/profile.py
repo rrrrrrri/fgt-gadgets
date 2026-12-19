@@ -56,6 +56,16 @@ class OutputSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class LicenseSpec:
+    """Per-environment VM-license generation strategy and deployed path."""
+
+    adapter: str
+    output: str
+    sku: str
+    contract: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class FirmwareProfile:
     """A validated firmware profile loaded from a bundled TOML resource."""
 
@@ -75,6 +85,7 @@ class FirmwareProfile:
     expected_patched_kernel_sha256: str
     expected_patched_flatkc_sha256: str
     outputs: OutputSpec
+    license: LicenseSpec | None
     grub_kernel_args: str
 
     @property
@@ -108,6 +119,11 @@ class FirmwareProfile:
         return self.outputs.rootfs
 
     @property
+    def license_output_name(self) -> str | None:
+        """Return the generated VM-license artifact path when configured."""
+        return self.license.output if self.license is not None else None
+
+    @property
     def grub_title(self) -> str:
         """Return the GRUB menu title for this firmware build."""
         return f"FortiOS {self.version} (FortiGate Patcher research environment)"
@@ -128,13 +144,19 @@ def is_sha256(value: str) -> bool:
 
 def is_safe_relative_path(value: str) -> bool:
     """Return whether *value* is a normalized, non-traversing POSIX path."""
-    normalized = posixpath.normpath(value.replace("\\", "/"))
-    return bool(value) and normalized == value and not normalized.startswith(("/", "../"))
+    if not value or "\x00" in value or "\\" in value:
+        return False
+    normalized = posixpath.normpath(value)
+    if normalized != value or normalized in {".", ".."}:
+        return False
+    return not normalized.startswith(("/", "../")) and all(
+        part not in {"", ".", ".."} for part in normalized.split("/")
+    )
 
 
 def validate_profile(profile: FirmwareProfile, source: str = "<unknown>") -> None:
     """Validate all schema, path, hash, and patch invariants in a profile."""
-    if profile.schema_version != PROFILE_SCHEMA_VERSION:
+    if isinstance(profile.schema_version, bool) or profile.schema_version != PROFILE_SCHEMA_VERSION:
         raise ProfileError(
             f"{source}: unsupported profile schema {profile.schema_version}; "
             f"expected {PROFILE_SCHEMA_VERSION}"
@@ -147,6 +169,12 @@ def validate_profile(profile: FirmwareProfile, source: str = "<unknown>") -> Non
     ):
         if not value or value.strip() != value:
             raise ProfileError(f"{source}: invalid {label}")
+    if (
+        not profile.grub_kernel_args
+        or profile.grub_kernel_args.strip() != profile.grub_kernel_args
+        or any(ord(character) < 0x20 or ord(character) > 0x7E for character in profile.grub_kernel_args)
+    ):
+        raise ProfileError(f"{source}: grub.kernel_args must be a single printable ASCII line")
     if profile.manifest_strategy not in {"db", "filechecksum"}:
         raise ProfileError(f"{source}: unsupported manifest strategy {profile.manifest_strategy!r}")
     envelope = profile.rootfs_envelope
@@ -169,15 +197,41 @@ def validate_profile(profile: FirmwareProfile, source: str = "<unknown>") -> Non
     if not {"flatkc", "rootfs.gz"}.issubset(profile.scan_file_sha256):
         raise ProfileError(f"{source}: stock-file whitelist must include flatkc and rootfs.gz")
 
-    paths = [*profile.scan_file_sha256, *profile.userland_patches]
-    paths.extend((profile.outputs.flatkc, profile.outputs.rootfs))
+    paths = [
+        *profile.scan_file_sha256,
+        *profile.userland_patches,
+        *profile.expected_original_files,
+        *profile.expected_patched_files,
+        profile.outputs.flatkc,
+        profile.outputs.rootfs,
+    ]
+    if profile.license is not None:
+        paths.append(profile.license.output)
     for path in paths:
         if not is_safe_relative_path(path):
             raise ProfileError(f"{source}: unsafe profile path {path!r}")
+    if profile.outputs.flatkc == profile.outputs.rootfs:
+        raise ProfileError(f"{source}: patched flatkc and rootfs output names must differ")
     if profile.outputs.flatkc in profile.scan_file_sha256:
         raise ProfileError(f"{source}: patched flatkc name collides with stock files")
     if profile.outputs.rootfs in profile.scan_file_sha256:
         raise ProfileError(f"{source}: patched rootfs name collides with stock files")
+    if profile.license is not None:
+        license_spec = profile.license
+        if not license_spec.adapter or not re.fullmatch(r"[A-Z0-9]{6}", license_spec.sku):
+            raise ProfileError(f"{source}: invalid VM-license definition")
+        if license_spec.contract is not None and (
+            not license_spec.contract
+            or len(license_spec.contract) > 4096
+            or any(
+                ord(character) < 0x21 or ord(character) > 0x7E
+                for character in license_spec.contract
+            )
+        ):
+            raise ProfileError(f"{source}: invalid VM-license contract")
+        generated = {profile.outputs.flatkc, profile.outputs.rootfs}
+        if license_spec.output in profile.scan_file_sha256 or license_spec.output in generated:
+            raise ProfileError(f"{source}: VM-license output collides with another artifact")
 
     digests: list[tuple[str, str]] = [
         *[(f"stock.files[{name!r}]", value) for name, value in profile.scan_file_sha256.items()],
@@ -195,6 +249,12 @@ def validate_profile(profile: FirmwareProfile, source: str = "<unknown>") -> Non
     for label, digest in digests:
         if not is_sha256(digest):
             raise ProfileError(f"{source}: {label} is not a lowercase SHA-256")
+
+    if (
+        "bin/init" not in profile.expected_original_files
+        or "bin/init" not in profile.expected_patched_files
+    ):
+        raise ProfileError(f"{source}: invariants must include original and patched 'bin/init'")
 
     for target, patches in profile.userland_patches.items():
         _validate_patch_group(patches, f"{source}: userland target {target!r}")

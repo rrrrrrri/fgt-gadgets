@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gzip
 import hashlib
 import zlib
 from dataclasses import dataclass
@@ -34,6 +33,15 @@ class RootfsEnvelope:
     signed_digest: bytes
     auxiliary: bytes
     stream_key: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class DecryptedRootfs:
+    """Single-pass decrypted rootfs gzip stream, CPIO bytes, and signed envelope."""
+
+    gzip_stream: bytes
+    cpio: bytes
+    envelope: RootfsEnvelope
 
 
 def _der_length(data: bytes, offset: int) -> tuple[int, int]:
@@ -173,17 +181,18 @@ def parse_rootfs_envelope(
     return adapter.parse(container, public_key, spec, verify_digest=verify_digest)
 
 
-def decrypt_rootfs(
+def decrypt_rootfs_archive(
     container: bytes,
     flatkc: bytes,
     profile: FirmwareProfile,
     *,
     verify_digest: bool = True,
-) -> tuple[bytes, RootfsEnvelope]:
-    """Decrypt and structurally validate one protected rootfs container."""
+    kernel_elf: bytes | None = None,
+) -> DecryptedRootfs:
+    """Decrypt and validate a protected rootfs in one stream-decrypt and gzip pass."""
     if container.startswith(GZIP_MAGIC):
         raise FirmwareError("rootfs is already plaintext")
-    kernel = locate_kernel_piggy(flatkc).decompressed
+    kernel = locate_kernel_piggy(flatkc).decompressed if kernel_elf is None else kernel_elf
     public_key = recover_rootfs_public_key(kernel, profile.rootfs_envelope)
     envelope = parse_rootfs_envelope(
         container, public_key, profile.rootfs_envelope, verify_digest=verify_digest
@@ -193,13 +202,24 @@ def decrypt_rootfs(
         raise FirmwareError(
             f"decrypted rootfs does not have gzip magic (prefix={plaintext[:16].hex()})"
         )
-    try:
-        cpio = gzip.decompress(plaintext)
-    except (EOFError, OSError, zlib.error) as exc:
-        raise FirmwareError(f"decrypted rootfs gzip validation failed: {exc}") from exc
+    gzip_stream, cpio = split_gzip_stream(plaintext)
     if not cpio.startswith(b"070701"):
         raise FirmwareError(f"decrypted gzip is not a newc archive (prefix={cpio[:16]!r})")
-    return plaintext, envelope
+    return DecryptedRootfs(gzip_stream=gzip_stream, cpio=cpio, envelope=envelope)
+
+
+def decrypt_rootfs(
+    container: bytes,
+    flatkc: bytes,
+    profile: FirmwareProfile,
+    *,
+    verify_digest: bool = True,
+) -> tuple[bytes, RootfsEnvelope]:
+    """Decrypt and structurally validate one protected rootfs container."""
+    decrypted = decrypt_rootfs_archive(
+        container, flatkc, profile, verify_digest=verify_digest
+    )
+    return decrypted.gzip_stream, decrypted.envelope
 
 
 def encrypt_rootfs(

@@ -168,6 +168,16 @@ fi"""
     return template.encode("ascii")
 
 
+def _render_gdb_wrapper() -> bytes:
+    template = read_guest_script("gdb-wrapper.sh").decode("ascii")
+    rendered = template.replace(
+        "@@DEBUG_RUNTIME_SHA256@@", BINARY_SHA256["gdb-runtime.tar.xz"]
+    )
+    if "@@" in rendered:
+        raise FirmwareError("debugger wrapper contains an unresolved template marker")
+    return rendered.encode("ascii")
+
+
 def build_payload_assets(
     policy: BuildPolicy, environment: EnvironmentIdentity
 ) -> dict[str, ResourceAsset]:
@@ -185,9 +195,10 @@ def build_payload_assets(
         assets["dropbearmulti"] = ResourceAsset(read_binary("dropbearmulti"), 0o755)
     if policy.network.dhcp:
         assets["udhcpc.sh"] = ResourceAsset(read_guest_script("udhcpc.sh"), 0o755)
-    wrapper = read_guest_script("gdb-wrapper.sh")
-    if policy.debug.gdb:
-        assets["gdb"] = ResourceAsset(wrapper, 0o755)
-    if policy.debug.gdbserver:
-        assets["gdbserver"] = ResourceAsset(wrapper, 0o755)
+    if policy.debug.gdb or policy.debug.gdbserver:
+        wrapper = _render_gdb_wrapper()
+        if policy.debug.gdb:
+            assets["gdb"] = ResourceAsset(wrapper, 0o755)
+        if policy.debug.gdbserver:
+            assets["gdbserver"] = ResourceAsset(wrapper, 0o755)
     return assets

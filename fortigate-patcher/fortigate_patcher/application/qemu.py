@@ -38,6 +38,8 @@ def qemu_smoke(
     progress: ProgressCallback | None = None,
 ) -> SmokeResult:
     """Verify a build, create an isolated raw scan disk, and boot its kernel/rootfs."""
+    if timeout_seconds <= 0:
+        raise PlatformError("QEMU smoke timeout must be positive")
     runner = runner or SubprocessRunner(progress=progress)
     build_directory = build_directory.resolve(strict=True)
     report_progress(progress, "qemu.smoke", f"loading build manifest: {build_directory}")
@@ -86,7 +88,7 @@ def qemu_smoke(
         "-append",
         profile.grub_kernel_args,
         "-drive",
-        f"file={disk_image},format=raw",
+        f"file={str(disk_image).replace(',', ',,')},format=raw",
         "-serial",
         "stdio",
         "-display",

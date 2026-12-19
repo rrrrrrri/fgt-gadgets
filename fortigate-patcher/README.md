@@ -1,47 +1,32 @@
 # FortiGate Patcher
 
-FortiGate Patcher is a version-aware research toolkit for FortiGate VM firmware. It verifies known
-stock images, decrypts FortiOS 8 protected root filesystems, applies research patches, etc. You will get a fully functional FortiGate security research/debugging environment.
+FortiGate Patcher is a research toolkit for FortiGate VM firmware. It checks stock images
+against a build-specific profile, prepares and verifies artifacts, and records their hashes
+in a build manifest. Use it only in an authorized, isolated lab, not in production.
 
-The implementation requires Python 3.11 or newer and has no third-party Python package
-dependencies. Shell is used only for the small BusyBox scripts that execute inside the FortiOS. The tool currently has profiles for:
+The repository contains profiles for these FortiOS VM builds:
 
-- FortiOS 8.0.0 build0167 (ESXi ova)
-- FortiOS 8.0.1 build0245 (ESXi ova)
-- FortiOS 8.0.2 build0251 (ESXi ova)
+- FortiOS 8.0.0 build0167 (ESXi OVA)
+- FortiOS 8.0.1 build0245 (ESXi OVA)
+- FortiOS 8.0.2 build0251 (ESXi OVA)
 
 ## Requirements
 
-Basic profile inspection, decryption, and image verification need only Python. Other operations
-require host commands:
-
-- creating a new build environment: `ssh-keygen`;
-- disk planning: `lsblk`, `sfdisk`, `blockdev`, `findmnt`, `mount`, and `umount`;
-- disk apply/restore: the planning commands plus `zstd`, `dd`, `blkid`, `e2fsck`, `resize2fs`,
-  `mkfs.ext4`, `partprobe`, `udevadm`, `grub-install`, and `sync`;
-- optional QEMU testing: `mke2fs` and `qemu-system-x86_64`.
-
-The tool reports a missing command before trying to use it. Install system commands with the host
-operating system's package manager.
-
-Long-running commands are quiet by default. Add `--verbose` to `rootfs decrypt`, `image build`,
-`image verify`, `disk plan`, `disk apply`, `disk restore`, or `qemu smoke` to display elapsed time,
-stage changes, byte-level progress for full-disk operations, and subprocess diagnostics.
+The launcher requires Python 3.11 or newer. Additional Python dependencies and system
+utilities vary by operation; see [host requirements](docs/OPERATIONS.md#host-requirements).
 
 ## Usage
 
-Clone the repository, keep the
-`fortigate-patcher` launcher and `fortigate_patcher/` directory together, and run:
+Run the examples from the `fortigate-patcher/` directory. The launcher imports the adjacent
+`fortigate_patcher/` package directly.
 
 ```bash
 ./fortigate-patcher profile list
 ```
 
-Python must be version 3.11 or newer.
-
 Inspect a profile:
 
-```consbashole
+```console
 ./fortigate-patcher profile show fortios-8.0.1-build0245
 ```
 
@@ -52,96 +37,87 @@ Decrypt rootfs:
   --profile fortios-8.0.1-build0245 \
   --flatkc /path/to/BOOT/flatkc \
   --rootfs /path/to/BOOT/rootfs.gz \
-  --output work/rootfs.plain.gz
+  --output "$HOME/fortigate-work/rootfs.plain.gz"
 ```
 
 Build and verify a decoupled image. If no `--environment-dir` is supplied, a UUID-named
 environment and Ed25519 client key are created below
-`~/.local/share/fortigate-patcher/environments/`.
+`~/.local/share/fortigate-patcher/environments/`. For a license-enabled profile, the same
+environment UUID also deterministically selects the complete VM-license artifact, serial number,
+and license UUID. Reusing an environment therefore reuses both SSH and VM identity; use separate
+environment directories for HA members.
 
 ```bash
 ./fortigate-patcher image build \
   --profile fortios-8.0.1-build0245 \
   --boot-dir /path/to/mounted/BOOT \
-  --output-dir work/image
+  --output-dir "$HOME/fortigate-work/image"
 
 ./fortigate-patcher image verify \
   --profile fortios-8.0.1-build0245 \
-  --directory work/image
+  --directory "$HOME/fortigate-work/image"
 ```
 
-Disk writes use a two-step interface and require root privileges. The `plan` phase mounts the BOOT partition
-read-only, hashes the whole disk before and after, builds and verifies artifacts, and writes
-`deployment-plan.json`. This is a read-only phase and never writes the target disk.
+`image build` prints the environment directory and client private-key **path**. `image verify` reports the environment ID and public-key fingerprint. Protect both
+the [environment directory](docs/SECURITY.md#credential-lifecycle) and any saved output.
+
+Disk operations require root privileges. [Planning](docs/OPERATIONS.md#disk-plan) reads the
+target disk without writing it, but creates files on the host, including `deployment-plan.json`.
 
 `disk apply` revalidates the complete disk hash, identity, size, sector size, partition table,
-stock files, build manifest, and environment. It creates and verifies a compressed full-disk
-backup before the first write. If a later step fails, it attempts a full restore and verifies the
-original disk SHA-256.
-
-The `apply` phase will modify the disk so be careful when using this command.
-
-```bash
-sudo ./fortigate-patcher disk plan \
-  --profile fortios-8.0.1-build0245 \
-  --device /dev/sdb \
-  --workspace /var/tmp/fortigate-plan \
-  --backup-dir /srv/fortigate-backups \
-  --environment-dir /srv/fortigate-environments/lab-vm \
-  --verbose
-
-sudo ./fortigate-patcher disk apply \
-  --plan-file /var/tmp/fortigate-plan/deployment-plan.json \
-  --confirm-device /dev/sdb \
-  --verbose
-```
-
-When a disk command runs through `sudo` without `--environment-dir`, its default environment is
-created below root's home directory. Supplying an explicit directory makes the generated client
-key easier to locate and preserve.
+stock files, build manifest, planned operations, and environment. It creates and verifies a
+compressed full-disk backup before the first write. Failure to persist either the backup or
+its sidecar stops the operation. If directory sync is unsupported, change the backup location.
+Automatic recovery requires the same identifiable, writable and unused disk and the original
+verified backup. An uncertain check stops recovery for manual review. **Exit status 3 means
+the disk operation completed but report persistence was not confirmed. Do not repeat the write.**
+See [failure outcomes](docs/OPERATIONS.md#failure-outcomes).
 
 ## Quick Start
 
-Take the FortiGate 8.0.1 build0245 ESXi ova virtual machine as an example. Make sure you have a separate Linux system (SP-SYS) that has the tools installed.
+This example refers to a FortiGate 8.0.1 build0245 ESXi OVA and a separate Linux host (SP-SYS).
 
 First, complete the installation process and network configuration to ensure that you can access the Web page of FortiGate.
 
-You need to ensure that the network interface has the following configuration:
+You need to ensure that the network interface has the following configuration (keep `telnet` only
+when using Dropbear's default TCP port 23 so FortiOS permits inbound port 23 traffic; omit it if
+you configure a different SSH port in policy):
 
 ```
-set allowaccess ping https http ssh telnet
+set allowaccess ping https ssh telnet
 ```
 
-Shutdown the FortiGate and mount the disk1(2GB disk) onto SP-SYS.
-
-Execute the following command on SP-SYS:
+Shut down the FortiGate VM before attaching its disk to SP-SYS. Do not mount its partitions manually.
 
 ```bash
-# Find the disk path, normally /dev/sdb
+# The device name below is an example, not a default. Verify the disk identity independently.
 lsblk
 
-# Plan
+# Plan (keep workspace, backup, and environment directories outside the tool repository)
 sudo ./fortigate-patcher disk plan \
   --profile fortios-8.0.1-build0245 \
   --device /dev/sdb \
-  --workspace ./work \
-  --backup-dir ./backup \
-  --environment-dir ./env \
+  --workspace /var/tmp/fortigate-work \
+  --backup-dir /srv/fortigate-backups \
+  --environment-dir /srv/fortigate-environments/lab-vm \
   --verbose
+```
 
-# Apply
+**Stop and review the saved plan before allowing any writes.** The next command modifies the disk.
+
+```bash
 sudo ./fortigate-patcher disk apply \
-  --plan-file ./work/deployment-plan.json \
+  --plan-file /var/tmp/fortigate-work/deployment-plan.json \
   --confirm-device /dev/sdb \
   --verbose
 ```
 
-Shutdown SP-SYS and mount the disk1 back to the FortiGate, boot the system.
+Shut down SP-SYS before returning the disk to the FortiGate VM.
 
 Execute the following command on SP-SYS to access the Root Shell:
 
 ```bash
-ssh -i ./env/client_ed25519 root@x.x.x.x -p 23
+ssh -i /srv/fortigate-environments/lab-vm/client_ed25519 root@x.x.x.x -p 23
 ```
 
 ## Documentation
@@ -150,9 +126,4 @@ ssh -i ./env/client_ed25519 root@x.x.x.x -p 23
 - [Firmware profile guide](docs/FIRMWARE_PROFILES.md)
 - [Operations, backup, recovery, and optional QEMU](docs/OPERATIONS.md)
 - [Security model and credential lifecycle](docs/SECURITY.md)
-- [Migration from the legacy scripts](docs/MIGRATION.md)
 - [Third-party asset provenance](docs/THIRD_PARTY.md)
-
-## Development
-
-If you want to add new features/add new version profile, I suggest that you shoule use an AI model to assist the development.

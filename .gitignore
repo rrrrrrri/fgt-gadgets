@@ -1,0 +1,40 @@
+# OS and editor metadata.
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Python caches, test runners, and virtual environments.
+__pycache__/
+*.py[cod]
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+*.egg-info/
+/.venv/
+/venv/
+/.virtualenv/
+/*venv*/
+
+# Local-only tests, fixtures, and review/audit notes.
+/tests/
+/testdata/
+/test-results/
+/tmp/
+/scratch/
+*.local.md
+*-review.md
+*-audit.md
+*-report.md
+*-notes.md
+TEST*.md
+TESTING*.md
+REVIEW*.md
+AUDIT*.md
+BASELINE*.md
+*.tmp
+*.bak
+*.orig

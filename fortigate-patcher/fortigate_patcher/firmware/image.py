@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 from fortigate_patcher.domain.environment import EnvironmentIdentity
 from fortigate_patcher.domain.errors import FirmwareError, VerificationError
@@ -16,8 +17,8 @@ from .hashing import sha256_bytes
 from .patching import apply_offset_patch, verify_offset_patch
 from .paths import normalize_archive_path
 from .resources import ResourceAsset, build_payload_assets
-from .rootfs import decrypt_rootfs, encrypt_rootfs, split_gzip_stream
-from .ssh import contains_private_key_block
+from .rootfs import decrypt_rootfs_archive, encrypt_rootfs, split_gzip_stream
+from .ssh import contains_private_key_block, public_key_fingerprint
 from .tar import BUSYBOX_APPLETS, read_bin_tar_xz, rewrite_bin_tar_xz
 
 ROOTFS_ACCOUNT_FILES: Mapping[str, tuple[bytes | None, int]] = {
@@ -135,17 +136,16 @@ def build_patched_rootfs(
     environment: EnvironmentIdentity,
 ) -> RootfsBuildResult:
     """Decrypt, patch, deterministically compress, and re-encrypt rootfs."""
-    plaintext, envelope = decrypt_rootfs(
+    decrypted = decrypt_rootfs_archive(
         protected_rootfs, stock_flatkc, profile, verify_digest=True
     )
-    _, cpio = split_gzip_stream(plaintext)
     assets = build_payload_assets(policy, environment)
-    patched_cpio, patched_hashes = patch_rootfs_cpio(cpio, profile, assets)
+    patched_cpio, patched_hashes = patch_rootfs_cpio(decrypted.cpio, profile, assets)
     patched_gzip = deterministic_gzip_compress(patched_cpio)
     round_trip_gzip, round_trip_cpio = split_gzip_stream(patched_gzip)
     if round_trip_gzip != patched_gzip or round_trip_cpio != patched_cpio:
         raise FirmwareError("patched rootfs gzip round trip failed")
-    container = encrypt_rootfs(patched_gzip, envelope, profile)
+    container = encrypt_rootfs(patched_gzip, decrypted.envelope, profile)
     if len(container) != len(protected_rootfs):
         raise FirmwareError("patched protected-rootfs size differs from stock")
     return RootfsBuildResult(
@@ -156,18 +156,16 @@ def build_patched_rootfs(
     )
 
 
-def verify_patched_rootfs(
+def _verify_cpio_entries(
     *,
+    entries: Mapping[str, CpioEntry],
+    gzip_stream: bytes,
+    cpio: bytes,
     protected_rootfs: bytes,
-    stock_flatkc: bytes,
     profile: FirmwareProfile,
     policy: BuildPolicy,
     environment: EnvironmentIdentity,
 ) -> RootfsBuildResult:
-    """Structurally verify patches, accounts, policy, and absence of private keys."""
-    plaintext, _ = decrypt_rootfs(protected_rootfs, stock_flatkc, profile, verify_digest=False)
-    gzip_stream, cpio = split_gzip_stream(plaintext)
-    entries = _entry_map(read_newc(cpio))
     for name, patches in profile.userland_patches.items():
         try:
             data = entries[name].data
@@ -230,15 +228,80 @@ def verify_patched_rootfs(
     )
 
 
+def verify_patched_rootfs(
+    *,
+    protected_rootfs: bytes,
+    stock_flatkc: bytes,
+    profile: FirmwareProfile,
+    policy: BuildPolicy,
+    environment: EnvironmentIdentity,
+) -> RootfsBuildResult:
+    """Structurally verify patches, accounts, policy, and absence of private keys."""
+    decrypted = decrypt_rootfs_archive(
+        protected_rootfs, stock_flatkc, profile, verify_digest=False
+    )
+    entries = _entry_map(read_newc(decrypted.cpio))
+    return _verify_cpio_entries(
+        entries=entries,
+        gzip_stream=decrypted.gzip_stream,
+        cpio=decrypted.cpio,
+        protected_rootfs=protected_rootfs,
+        profile=profile,
+        policy=policy,
+        environment=environment,
+    )
+
+
+def verify_patched_rootfs_for_manifest(
+    *,
+    protected_rootfs: bytes,
+    stock_flatkc: bytes,
+    profile: FirmwareProfile,
+    policy: BuildPolicy,
+    environment_id: str,
+    expected_client_fingerprint: str,
+) -> tuple[RootfsBuildResult, str]:
+    """Extract authorized_keys, verify its fingerprint, and validate rootfs in one pass."""
+    decrypted = decrypt_rootfs_archive(
+        protected_rootfs, stock_flatkc, profile, verify_digest=False
+    )
+    entries = _entry_map(read_newc(decrypted.cpio))
+    try:
+        public_key = entries["root/.ssh/authorized_keys"].data
+    except KeyError as exc:
+        raise VerificationError("patched rootfs has no authorized_keys") from exc
+    fingerprint = public_key_fingerprint(public_key)
+    if fingerprint != expected_client_fingerprint:
+        raise VerificationError("client public-key fingerprint differs from build manifest")
+    environment = EnvironmentIdentity(
+        environment_id=environment_id,
+        directory=Path("."),
+        client_public_key=public_key,
+        client_fingerprint=fingerprint,
+    )
+    environment.validate()
+    result = _verify_cpio_entries(
+        entries=entries,
+        gzip_stream=decrypted.gzip_stream,
+        cpio=decrypted.cpio,
+        protected_rootfs=protected_rootfs,
+        profile=profile,
+        policy=policy,
+        environment=environment,
+    )
+    return result, fingerprint
+
+
 def extract_authorized_key(
     protected_rootfs: bytes,
     stock_flatkc: bytes,
     profile: FirmwareProfile,
 ) -> bytes:
     """Extract the public authorized key from a generated protected rootfs."""
-    plaintext, _ = decrypt_rootfs(protected_rootfs, stock_flatkc, profile, verify_digest=False)
-    _, cpio = split_gzip_stream(plaintext)
-    entries = _entry_map(read_newc(cpio))
+    decrypted = decrypt_rootfs_archive(
+        protected_rootfs, stock_flatkc, profile, verify_digest=False
+    )
+    entries = _entry_map(read_newc(decrypted.cpio))
     try:
         return entries["root/.ssh/authorized_keys"].data
     except KeyError as exc:

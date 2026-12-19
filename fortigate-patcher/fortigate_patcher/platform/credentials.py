@@ -15,6 +15,7 @@ from fortigate_patcher.domain.errors import CredentialError, PlatformError
 from fortigate_patcher.firmware.resources import read_binary
 from fortigate_patcher.firmware.ssh import public_key_fingerprint
 
+from .fs import atomic_write_bytes, atomic_write_text
 from .process import Runner
 
 ENVIRONMENT_SCHEMA_VERSION = 1
@@ -110,10 +111,13 @@ def load_environment(directory: Path) -> EnvironmentIdentity:
     directory = directory.expanduser().resolve(strict=True)
     try:
         document = json.loads((directory / ENVIRONMENT_MANIFEST).read_text(encoding="utf-8"))
+        schema_version = document["schema_version"]
         environment_id = document["environment_id"]
         recorded_fingerprint = document["client_public_key_fingerprint"]
     except (OSError, KeyError, TypeError, json.JSONDecodeError) as exc:
         raise CredentialError(f"invalid environment manifest: {directory}") from exc
+    if isinstance(schema_version, bool) or schema_version != ENVIRONMENT_SCHEMA_VERSION:
+        raise CredentialError(f"unsupported environment manifest schema: {schema_version!r}")
     try:
         parsed = uuid.UUID(environment_id)
     except (ValueError, TypeError) as exc:
@@ -122,6 +126,8 @@ def load_environment(directory: Path) -> EnvironmentIdentity:
         raise CredentialError("environment UUID is not canonical")
     private_key = directory / CLIENT_PRIVATE_KEY
     public_key_path = directory / CLIENT_PUBLIC_KEY
+    if private_key.is_symlink() or public_key_path.is_symlink():
+        raise CredentialError("environment client key must not be a symlink")
     if not private_key.is_file() or not public_key_path.is_file():
         raise CredentialError("environment client key pair is incomplete")
     _require_private_mode(private_key)
@@ -149,21 +155,31 @@ def generate_dropbear_host_keys(environment: EnvironmentIdentity, runner: Runner
     host_directory.chmod(0o700)
     rsa_key = host_directory / "dropbear_rsa_host_key"
     ed25519_key = host_directory / "dropbear_ed25519_host_key"
+    need_keygen = False
     if rsa_key.exists() or ed25519_key.exists():
-        if not rsa_key.is_file() or not ed25519_key.is_file():
+        if (
+            rsa_key.is_symlink()
+            or ed25519_key.is_symlink()
+            or not rsa_key.is_file()
+            or not ed25519_key.is_file()
+        ):
             raise CredentialError("environment host identity is incomplete")
         _require_private_mode(rsa_key)
         _require_private_mode(ed25519_key)
     else:
-        _run_dropbear_keygen(runner, host_directory, rsa_key, ed25519_key)
+        need_keygen = True
     tool = _materialize_dropbear(host_directory)
     try:
+        if need_keygen:
+            _run_dropbear_keygen(runner, tool, rsa_key, ed25519_key)
         rsa_public = _dropbear_public_key(tool, rsa_key, runner)
         ed25519_public = _dropbear_public_key(tool, ed25519_key, runner)
     finally:
         tool.unlink(missing_ok=True)
-    (host_directory / "dropbear_rsa_host_key.pub").write_bytes(rsa_public)
-    (host_directory / "dropbear_ed25519_host_key.pub").write_bytes(ed25519_public)
+    atomic_write_bytes(host_directory / "dropbear_rsa_host_key.pub", rsa_public, mode=0o644)
+    atomic_write_bytes(
+        host_directory / "dropbear_ed25519_host_key.pub", ed25519_public, mode=0o644
+    )
     rsa_fingerprint = public_key_fingerprint(rsa_public)
     ed25519_fingerprint = public_key_fingerprint(ed25519_public)
     _update_host_fingerprints(
@@ -175,11 +191,10 @@ def generate_dropbear_host_keys(environment: EnvironmentIdentity, runner: Runner
 
 def _run_dropbear_keygen(
     runner: Runner,
-    host_directory: Path,
+    tool: Path,
     rsa_key: Path,
     ed25519_key: Path,
 ) -> None:
-    tool = _materialize_dropbear(host_directory)
     try:
         runner.run([tool, "dropbearkey", "-t", "rsa", "-s", "2048", "-f", rsa_key])
         runner.run([tool, "dropbearkey", "-t", "ed25519", "-f", ed25519_key])
@@ -189,22 +204,25 @@ def _run_dropbear_keygen(
         rsa_key.unlink(missing_ok=True)
         ed25519_key.unlink(missing_ok=True)
         raise
-    finally:
-        tool.unlink(missing_ok=True)
 
 
 def _materialize_dropbear(directory: Path) -> Path:
     data = read_binary("dropbearmulti")
-    handle = tempfile.NamedTemporaryFile(
-        mode="wb", prefix=".dropbearmulti-", dir=directory, delete=False
-    )
-    path = Path(handle.name)
-    with handle:
-        handle.write(data)
-        handle.flush()
-        os.fsync(handle.fileno())
-    path.chmod(0o700)
-    return path
+    fd, raw_path = tempfile.mkstemp(prefix=".dropbearmulti-", dir=directory)
+    path = Path(raw_path)
+    try:
+        os.fchmod(fd, 0o700)
+        with os.fdopen(fd, "wb") as handle:
+            fd = -1
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        return path
+    except BaseException:
+        if fd >= 0:
+            os.close(fd)
+        path.unlink(missing_ok=True)
+        raise
 
 
 def _dropbear_public_key(tool: Path, private_key: Path, runner: Runner) -> bytes:
@@ -228,7 +246,8 @@ def _write_environment_manifest(
     host_fingerprints: dict[str, str],
 ) -> None:
     path = directory / ENVIRONMENT_MANIFEST
-    path.write_text(
+    atomic_write_text(
+        path,
         json.dumps(
             {
                 "schema_version": ENVIRONMENT_SCHEMA_VERSION,
@@ -240,9 +259,8 @@ def _write_environment_manifest(
             sort_keys=True,
         )
         + "\n",
-        encoding="utf-8",
+        mode=0o600,
     )
-    path.chmod(0o600)
 
 
 def _update_host_fingerprints(directory: Path, fingerprints: dict[str, str]) -> None:

@@ -1,6 +1,25 @@
 #!/usr/bin/env python3
 """Run FortiGate Patcher directly from its extracted directory."""
 
-from fortigate_patcher.cli import main
+import sys
+from pathlib import Path
 
-raise SystemExit(main())
+
+def _bootstrap() -> int:
+    if (sys.version_info.major, sys.version_info.minor) < (3, 11):
+        sys.stderr.write(
+            "fortigate-patcher: error: Python 3.11 or newer is required "
+            f"(detected {sys.version_info.major}.{sys.version_info.minor})\n"
+        )
+        return 1
+
+    root = str(Path(__file__).resolve().parent)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+
+    from fortigate_patcher.cli import main
+
+    return main()
+
+
+raise SystemExit(_bootstrap())

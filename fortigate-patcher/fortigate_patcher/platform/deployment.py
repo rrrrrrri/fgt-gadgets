@@ -10,8 +10,8 @@ from pathlib import Path
 
 from fortigate_patcher.domain.errors import PlatformError
 from fortigate_patcher.domain.policy import BuildPolicy
-from fortigate_patcher.domain.progress import ProgressCallback, report_progress
 from fortigate_patcher.domain.profile import FirmwareProfile
+from fortigate_patcher.domain.progress import ProgressCallback, report_progress
 from fortigate_patcher.firmware.debug_runtime import (
     DEBUG_RUNTIME_NAME,
     DEBUG_RUNTIME_SHA256,
@@ -21,8 +21,38 @@ from fortigate_patcher.firmware.hashing import hash_file
 from fortigate_patcher.firmware.stock import validate_stock_tree
 
 from .credentials import HostIdentity
-from .grub import install_grub
+from .fs import atomic_copy_file
+from .grub import GRUB_CONFIG_NAME, install_grub
 from .process import Runner
+
+DEFAULT_LICENSE_PATH = "etc/vm.lic"
+
+
+def assert_no_disabled_feature_residue(
+    *,
+    profile: FirmwareProfile,
+    policy: BuildPolicy,
+    boot_mount: Path,
+    patch_mount: Path | None,
+) -> None:
+    """Fail closed if reused partitions retain artifacts for features disabled by the new build."""
+    stale: list[str] = []
+    if profile.license is None and (boot_mount / DEFAULT_LICENSE_PATH).exists():
+        stale.append(f"BOOT/{DEFAULT_LICENSE_PATH} (VM license disabled by profile)")
+    if patch_mount is not None:
+        if not (policy.debug.gdb or policy.debug.gdbserver) and (
+            patch_mount / "gdb-runtime"
+        ).exists():
+            stale.append("FGT_PATCH/gdb-runtime (debugger runtime disabled by policy)")
+        if not policy.ssh.enabled and (patch_mount / "identity").exists():
+            stale.append("FGT_PATCH/identity (SSH disabled by policy)")
+    if stale:
+        raise PlatformError(
+            "refusing to reuse target partitions containing stale artifacts from disabled "
+            "features ("
+            + "; ".join(stale)
+            + "); restore the original disk with 'disk restore' before redeploying"
+        )
 
 
 def deploy_build(
@@ -40,6 +70,12 @@ def deploy_build(
     """Deploy patched artifacts, debugger runtime, identities, and GRUB."""
     report_progress(progress, "disk.deploy", "validating stock files on the BOOT partition")
     validate_stock_tree(boot_mount, profile)
+    assert_no_disabled_feature_residue(
+        profile=profile,
+        policy=policy,
+        boot_mount=boot_mount,
+        patch_mount=patch_mount,
+    )
     patched_kernel_source = build_directory / profile.patched_flatkc_name
     patched_rootfs_source = build_directory / profile.patched_rootfs_name
     patched_kernel_target = boot_mount / profile.patched_flatkc_name
@@ -48,6 +84,11 @@ def deploy_build(
     _copy_verified(patched_kernel_source, patched_kernel_target, 0o755)
     report_progress(progress, "disk.deploy", "copying and verifying the patched rootfs")
     _copy_verified(patched_rootfs_source, patched_rootfs_target, 0o644)
+    if profile.license is not None:
+        license_source = build_directory / profile.license.output
+        license_target = boot_mount / profile.license.output
+        report_progress(progress, "disk.deploy", "installing the per-environment VM license")
+        _copy_verified(license_source, license_target, 0o600)
 
     if policy.debug.gdb or policy.debug.gdbserver:
         report_progress(progress, "disk.deploy", "expanding the verified debugger runtime")
@@ -63,21 +104,24 @@ def deploy_build(
         runner=runner,
         device=device,
         boot_mount=boot_mount,
-        grub_config=build_directory / "boot/grub/grub.cfg",
+        grub_config=build_directory / GRUB_CONFIG_NAME,
     )
     report_progress(progress, "disk.deploy", "flushing target filesystems")
     runner.run([runner.require("sync")])
     report_progress(progress, "disk.deploy", "performing final byte-for-byte checks")
     _require_equal(patched_kernel_source, patched_kernel_target)
     _require_equal(patched_rootfs_source, patched_rootfs_target)
+    if profile.license is not None:
+        _require_equal(
+            build_directory / profile.license.output,
+            boot_mount / profile.license.output,
+        )
     validate_stock_tree(boot_mount, profile)
     report_progress(progress, "disk.deploy", "completed")
 
 
 def _copy_verified(source: Path, target: Path, mode: int) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source, target)
-    target.chmod(mode)
+    atomic_copy_file(source, target, mode=mode)
     _require_equal(source, target)
 
 
@@ -99,7 +143,10 @@ def _deploy_debug_runtime(archive_path: Path, patch_mount: Path) -> None:
     stage = Path(tempfile.mkdtemp(prefix=".gdb-runtime-", dir=patch_mount))
     try:
         with tarfile.open(archive_path, mode="r:xz") as archive:
-            archive.extractall(stage, filter="fully_trusted")
+            if hasattr(tarfile, "fully_trusted_filter"):
+                archive.extractall(stage, filter="fully_trusted")
+            else:
+                archive.extractall(stage)
         extracted = stage / "fortigdb"
         required = (
             extracted / "bin/gdb.real",
@@ -127,6 +174,5 @@ def _deploy_host_identity(host_identity: HostIdentity, patch_mount: Path) -> Non
         (host_identity.ed25519_private_key, identity / "dropbear_ed25519_host_key"),
     )
     for source, target in targets:
-        shutil.copyfile(source, target)
-        target.chmod(0o600)
+        atomic_copy_file(source, target, mode=0o600)
         _require_equal(source, target)

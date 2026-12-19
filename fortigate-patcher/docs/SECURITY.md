@@ -7,36 +7,59 @@ original patch bytes, patched binary goldens, kernel goldens, packaged asset has
 deployment plans, and deployed bytes are separate checks. A failure at any boundary stops the
 workflow.
 
-The pinned BusyBox, Dropbear, and debugger archives are executable third-party inputs. Their hashes
-are compiled into the tool, their provenance is documented, and the debugger archive receives
-additional structure and compatibility-patch checks. Replacing an asset requires an intentional
-code and provenance update.
+BusyBox, Dropbear and the debugger runtime are executable third-party inputs. The resource
+loader checks pinned hashes; the debugger archive also receives structural and compatibility
+checks. These checks do not establish upstream authenticity or redistribution rights. See the
+[asset inventory and review requirements](THIRD_PARTY.md).
 
-Disk paths are a privileged boundary. Disk commands require direct root execution, reject the
-running root disk, reject work or backup paths hosted by the target, require unmounted partitions,
-and never call `sudo`. Plan/apply separation prevents a changed or mistyped device from inheriting
-earlier validation.
+Disk commands require root privileges and never call `sudo` themselves. They check for the
+running root disk, read-only media, active mounts, mapped holders and host paths on the target.
+The checks are not an exclusive lock. Keep the device under exclusive control, protect the
+plan and backup from changes, and independently verify the target before any write.
+[Manual recovery](OPERATIONS.md#manual-recovery) does not establish that the selected disk
+is the original device.
 
 ## Credential lifecycle
 
-Each target environment has a UUID directory, normally:
+Each environment has a UUID recorded in `environment.json`. The default directory name is the
+UUID; an explicitly chosen directory can have a different name. Creation uses the host
+`ssh-keygen` to generate an Ed25519 client key and sets the directory mode to 0700. The build
+manifest records the environment ID and public-key fingerprint alongside the policy and
+artifact metadata, not the client private key.
+
+For a license-enabled profile, the environment UUID also derives the VM license identity:
+`SERIALNO = <six-character SKU> + <first ten UUID hex characters in uppercase>`, while the license
+UUID is all 32 lowercase hexadecimal characters. Reusing the directory therefore reuses the
+license identity; distinct HA members require distinct environment directories. The generated
+license is a build artifact, but neither it nor the build tree contains the SSH client private key.
+The adapter derives its RSA/X.509 material deterministically and embeds the format-required private
+key only inside the encrypted `etc/vm.lic` artifact; it never writes a separate license-key file or
+adds license keys to the environment directory. This embedded key is reproducible from public build
+inputs and is not an SSH identity or a general authentication secret. Profile contract records are
+entitlement metadata rather than secrets. They do not disable the native cryptographic verification
+applied to uploaded AV/IPS database packages.
+
+When SSH is enabled, disk apply creates or validates the environment's host keys during
+preparation. The private files remain in the environment and are also copied to the target's
+`FGT_PATCH/identity/` with mode 0600. Public host fingerprints are recorded in the environment
+metadata and deployment report. Protect the environment, the target disk and their backups.
+
+The complete default layout is:
 
 ```text
 ~/.local/share/fortigate-patcher/environments/<uuid>/
+├── client_ed25519                     # client private key, 0600
+├── client_ed25519.pub                 # client public key, 0644
+├── environment.json                   # UUID and public fingerprints, 0600
+└── host/
+    ├── dropbear_rsa_host_key          # guest host private key, 0600
+    ├── dropbear_rsa_host_key.pub      # guest host public key, 0644
+    ├── dropbear_ed25519_host_key      # guest host private key, 0600
+    └── dropbear_ed25519_host_key.pub  # guest host public key, 0644
 ```
 
-Creation uses the host `ssh-keygen` to generate a unique Ed25519 client key. The directory is mode
-0700, its client private key is mode 0600, and only the public key is injected into rootfs. The
-build manifest records only the environment UUID and OpenSSH SHA-256 public fingerprint.
-
-During Linux disk deployment, the pinned static `dropbearmulti dropbearkey` implementation creates
-unique RSA-2048 and Ed25519 host keys. Their private files remain in the environment directory and
-are copied with mode 0600 to `FGT_PATCH/identity/`. They are never stored in rootfs, the build tree,
-the build manifest, the deployment plan, the distributed source directory, or logs. Public host
-fingerprints are added to the environment and deployment reports.
-
-The exact SSH command is printed after build/plan/apply. Protect and back up the environment
-directory separately; losing it loses both client authentication and the reference host identity.
+A new image-only environment has no `host/` directory. A reused environment may already
+contain host keys. The client private key stays on the host.
 
 ## Default guest policy
 
@@ -68,26 +91,18 @@ hiding the failure.
 
 ## Unsafe features
 
-Legacy listeners are retained only for isolated research compatibility. Each requested listener
-also requires the master switch:
-
-```toml
-[unsafe]
-enabled = true
-telnet_shell = true
-bind_shell = false
-reverse_shell = false
-```
-
-A reverse shell additionally requires an explicit host and port. There is no compiled-in
-destination. Enabling these features materially changes the exposure of the guest; use a private,
-disposable network and preserve the policy alongside test evidence.
+Telnet, bind-shell and reverse-shell options can expose privileged access. They are disabled
+by default. Keep them disabled and isolate the lab from production and untrusted networks.
+Treat policies and manifests containing network addresses as private.
 
 ## Secret handling rules
 
 - Never place passwords in policy, source, command output, or an automation prompt.
-- Pass remote authentication through an interactive prompt or an ephemeral process environment.
 - Never copy an environment directory into a build, remote source bundle, or tool directory.
+- Treat generated `etc/vm.lic` files as target-specific research artifacts and do not confuse their
+  embedded license-format key material with the separately protected SSH identities.
 - Treat full-disk backups as sensitive even when no generated key is embedded in stock firmware.
-- Before distribution, scan the complete archive for OpenSSH private-key markers and known legacy
-  credentials.
+- Review plans, reports and captured terminal output before sharing. They can reveal host paths,
+  disk serials, environment identifiers and fingerprints even when they contain no private keys.
+- Check the [actual distribution](THIRD_PARTY.md#source-review) for private keys, passwords,
+  tokens and identifying metadata. Ignore rules alone do not sanitize a Git history or archive.

@@ -71,7 +71,7 @@ if [ "@@SSH_ENABLED@@" = 1 ] && [ "$account_ready" = 1 ]; then
         dropbear_port_hex=$("$bb" printf '%04X' @@SSH_PORT@@)
         if [ "$dropbear_status" -eq 0 ] && [ -n "$dropbear_pid" ] &&
            "$bb" kill -0 "$dropbear_pid" 2>/dev/null &&
-           "$bb" grep -Eiq ":${dropbear_port_hex}[[:space:]]" /proc/net/tcp; then
+           "$bb" grep -Eiq "^[[:space:]]*[0-9]+:[[:space:]]+[0-9A-Fa-f]+:${dropbear_port_hex}[[:space:]]+[0-9A-Fa-f]+:[0-9A-Fa-f]+[[:space:]]+0A[[:space:]]" /proc/net/tcp; then
             "$bb" printf 'FGT_PATCHER_SSH_READY port=@@SSH_PORT@@\n' \
                 >/dev/ttyS0 2>/dev/null
         else
