@@ -9,6 +9,7 @@ The repository contains profiles for these FortiOS VM builds:
 - FortiOS 8.0.0 build0167 (ESXi OVA)
 - FortiOS 8.0.1 build0245 (ESXi OVA)
 - FortiOS 8.0.2 build0251 (ESXi OVA)
+- FortiOS 8.0.3 build0253 (KVM)
 
 ## Requirements
 
