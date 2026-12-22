@@ -11,7 +11,7 @@ from fortigate_patcher.domain.errors import FirmwareError, VerificationError
 from fortigate_patcher.domain.policy import BuildPolicy
 from fortigate_patcher.domain.profile import FirmwareProfile
 
-from .compression import deterministic_gzip_compress
+from .compression import gzip_compress_with_normalized_header
 from .cpio import CpioEntry, new_entry, read_newc, write_newc
 from .hashing import sha256_bytes
 from .patching import apply_offset_patch, verify_offset_patch
@@ -141,7 +141,7 @@ def build_patched_rootfs(
     )
     assets = build_payload_assets(policy, environment)
     patched_cpio, patched_hashes = patch_rootfs_cpio(decrypted.cpio, profile, assets)
-    patched_gzip = deterministic_gzip_compress(patched_cpio)
+    patched_gzip = gzip_compress_with_normalized_header(patched_cpio)
     round_trip_gzip, round_trip_cpio = split_gzip_stream(patched_gzip)
     if round_trip_gzip != patched_gzip or round_trip_cpio != patched_cpio:
         raise FirmwareError("patched rootfs gzip round trip failed")

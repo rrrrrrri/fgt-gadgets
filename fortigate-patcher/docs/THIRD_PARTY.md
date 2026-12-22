@@ -20,9 +20,9 @@ archive includes Python sources and records the omission in its manifest.
 ## Python dependency
 
 The Python Cryptographic Authority maintains [cryptography](https://github.com/pyca/cryptography)
-under the Apache-2.0 or BSD-3-Clause license. The project declares a version range in
-[requirements.txt](../requirements.txt), not a lockfile. For reproducibility, record the exact
-Python and package versions used for each reviewed build.
+under the Apache-2.0 or BSD-3-Clause license. The project declares a minimum version in
+[requirements.txt](../requirements.txt), not a lockfile or upper bound. For reproducibility,
+record the exact Python and package versions used for each reviewed build.
 
 ## Restricted inputs
 

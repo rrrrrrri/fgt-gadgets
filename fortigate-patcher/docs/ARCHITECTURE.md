@@ -12,10 +12,10 @@ The launcher and Python package are siblings. Paths below are relative to `forti
 fortigate-patcher       Python launcher
 fortigate_patcher/
 ├── cli.py              argument parsing, progress and exit status
-├── application/        use cases: profiles, decrypt, build, verify, disk, QEMU
+├── application/        use cases: profiles, host check, decrypt, build, verify, disk, QEMU
 ├── domain/             profiles, policies, manifests, plans and errors
 ├── firmware/           formats, transforms, resource loading and stock validation
-├── platform/           processes, file persistence, disks, mounts and credentials
+├── platform/           processes, host OS/GRUB adapters, file persistence, disks, mounts and credentials
 ├── profiles/           build-specific TOML data
 └── resources/
     ├── binaries/       third-party assets
@@ -79,8 +79,18 @@ Stable golden SHA-256 values cover:
 
 - every version-specific input binary that is patched;
 - every resulting patched binary;
-- the decompressed patched kernel ELF; and
-- the recompressed `flatkc_p` container.
+- the stock `flatkc` container; and
+- the decompressed patched kernel ELF.
+
+The generated `flatkc_p` container is verified semantically rather than against a profile-level
+hash. Its decompressed kernel must be the exact result of applying the guarded profile patches to
+the stock kernel and must match the kernel golden. Its total size, gzip offset, normalized 10-byte
+gzip header (`FLG=0`, `MTIME=0`, `OS=0xFF`), slot boundary, decompressor-stub layout,
+output-length immediate, zero padding, and all bytes outside the slot are also checked. Only the
+input-length immediate may follow the actual gzip size. This accepts valid DEFLATE and `XFL`
+variation between zlib implementations without accepting a changed kernel, hidden gzip header
+metadata, or altered container layout. The actual generated-container hash is still recorded and
+enforced by its build manifest.
 
 The generated rootfs intentionally has no fixed golden hash because its authorized key and policy
 are environment-specific. It is verified structurally: newc and TAR integrity, expected patch
@@ -156,16 +166,20 @@ network-only FortiGuard service available offline.
 `BUILD_MANIFEST.json` records the tool and firmware versions, profile, environment ID, client
 public-key fingerprint, policy, output names, core fingerprints and artifact sizes and hashes.
 It describes a build, not the Git revision or the contents of a source distribution.
-Normalized archive metadata and sorted JSON reduce variation but do not guarantee identical
-results across environments or toolchains. Record the [dependency versions](THIRD_PARTY.md#python-dependency)
+Normalized archive metadata, normalized gzip headers, and sorted JSON reduce variation but do not
+guarantee identical compressed bytes across zlib implementations or toolchains. Record the
+[dependency versions](THIRD_PARTY.md#python-dependency)
 and review the [source snapshot](THIRD_PARTY.md#source-review) separately.
 
 ## Deployment safety boundary
 
 `disk plan` and `disk apply` are intentionally separate. A plan records the canonical device path,
 major/minor identity, size, logical sector size, model, serial, WWN, complete-disk SHA-256,
-partition-table SHA-256, partition geometry/filesystems/labels, stock fingerprints, build-manifest
-hash, environment identity, paths, calculated layout, and intended operations.
+partition-table type, normalized partition geometry/filesystems/labels, stock fingerprints,
+build-manifest hash, environment identity, paths, calculated layout, and intended operations.
+The raw `sfdisk --dump` text is retained with recovery metadata but is not hashed into the plan;
+formatting differences in equivalent tool output are not disk changes. Schema-1 plans are rejected
+and must be recreated.
 
 Apply checks the confirmed device, the reviewed hashes, layout, environment and derived
 operations. Plan IDs and timestamps are not independently recomputed. Before the first write,

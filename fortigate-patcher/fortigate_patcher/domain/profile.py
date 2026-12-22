@@ -11,7 +11,7 @@ from typing import TypeVar
 
 from .errors import ProfileError
 
-PROFILE_SCHEMA_VERSION = 1
+PROFILE_SCHEMA_VERSION = 2
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 
 
@@ -83,7 +83,6 @@ class FirmwareProfile:
     expected_original_files: Mapping[str, str]
     expected_patched_files: Mapping[str, str]
     expected_patched_kernel_sha256: str
-    expected_patched_flatkc_sha256: str
     outputs: OutputSpec
     license: LicenseSpec | None
     grub_kernel_args: str
@@ -244,7 +243,6 @@ def validate_profile(profile: FirmwareProfile, source: str = "<unknown>") -> Non
             for name, value in profile.expected_patched_files.items()
         ],
         ("invariants.patched_kernel_sha256", profile.expected_patched_kernel_sha256),
-        ("invariants.patched_flatkc_sha256", profile.expected_patched_flatkc_sha256),
     ]
     for label, digest in digests:
         if not is_sha256(digest):

@@ -12,7 +12,7 @@ from typing import Any
 from .errors import PlanError
 from .profile import is_sha256
 
-DEPLOYMENT_PLAN_SCHEMA_VERSION = 1
+DEPLOYMENT_PLAN_SCHEMA_VERSION = 2
 DEPLOYMENT_PLAN_NAME = "deployment-plan.json"
 
 
@@ -40,7 +40,7 @@ class PlannedDevice:
     serial: str
     wwn: str
     content_sha256: str
-    partition_table_sha256: str
+    partition_table_type: str
     partitions: tuple[PlannedPartition, ...]
 
 
@@ -130,11 +130,18 @@ def load_deployment_plan(path: Path) -> DeploymentPlan:
         "paths",
         "operations",
     }
+    schema_version = root.get("schema_version")
+    if schema_version == 1 and not isinstance(schema_version, bool):
+        raise PlanError(
+            "deployment plan schema 1 is no longer supported; run disk plan again"
+        )
     if (
-        set(root) != required
-        or isinstance(root.get("schema_version"), bool)
-        or root.get("schema_version") != DEPLOYMENT_PLAN_SCHEMA_VERSION
+        isinstance(schema_version, bool)
+        or not isinstance(schema_version, int)
+        or schema_version != DEPLOYMENT_PLAN_SCHEMA_VERSION
     ):
+        raise PlanError("deployment plan has an unsupported schema or field set")
+    if set(root) != required:
         raise PlanError("deployment plan has an unsupported schema or field set")
     device_data = _mapping(root["device"], "device")
     _require_keys(
@@ -148,7 +155,7 @@ def load_deployment_plan(path: Path) -> DeploymentPlan:
             "serial",
             "wwn",
             "content_sha256",
-            "partition_table_sha256",
+            "partition_table_type",
             "partitions",
         },
         "device",
@@ -166,7 +173,7 @@ def load_deployment_plan(path: Path) -> DeploymentPlan:
         serial=_string(device_data, "serial", allow_empty=True),
         wwn=_string(device_data, "wwn", allow_empty=True),
         content_sha256=_string(device_data, "content_sha256"),
-        partition_table_sha256=_string(device_data, "partition_table_sha256"),
+        partition_table_type=_string(device_data, "partition_table_type"),
         partitions=partitions,
     )
     layout_data = _mapping(root["layout"], "layout")
@@ -235,10 +242,11 @@ def load_deployment_plan(path: Path) -> DeploymentPlan:
     )
     if (
         not is_sha256(plan.device.content_sha256)
-        or not is_sha256(plan.device.partition_table_sha256)
         or not is_sha256(plan.artifact_manifest_sha256)
     ):
         raise PlanError("deployment plan contains an invalid SHA-256")
+    if plan.device.partition_table_type != "dos":
+        raise PlanError("deployment plan requires an MBR/DOS partition table")
     if any(not is_sha256(value) for value in plan.stock_fingerprints.values()):
         raise PlanError("deployment plan contains an invalid stock fingerprint")
     return plan

@@ -1,7 +1,7 @@
 # Firmware profile guide
 
 The registry reads TOML files from `fortigate_patcher/profiles/`. It validates schema version
-1 and requires unique `profile_id` values. The repository names each file `<profile_id>.toml`;
+2 and requires unique `profile_id` values. The repository names each file `<profile_id>.toml`;
 the ID comes from the file contents, not the filename.
 
 ## Schema
@@ -10,7 +10,7 @@ The snippets below show parts of a profile, not a complete TOML document. The to
 fields identify the build and select generic strategies:
 
 ```toml
-schema_version = 1
+schema_version = 2
 profile_id = "fortios-8.0.1-build0245"
 fortios_version = "8.0.1"
 build = "0245"
@@ -63,8 +63,13 @@ version-specific; do not copy it to a profile whose UUID implementation is porta
 `rootfs.gz`. No undeclared file is copied into a build.
 
 `invariants.original` and `invariants.patched` contain stable binary goldens. The invariant table
-also includes `patched_kernel_sha256` and `patched_flatkc_sha256`. Generated rootfs hashes do not
-belong here because environment public keys and policy are build inputs.
+also includes `patched_kernel_sha256`. A generated `flatkc_p` has no profile-level container hash:
+compatible zlib implementations can produce different DEFLATE bytes for the same kernel. The
+verifier instead requires the exact profile-derived kernel, a normalized 10-byte gzip header
+(`FLG=0`, `MTIME=0`, `OS=0xFF`), the stock slot and stub layout, zero-filled unused slot bytes,
+and no changes outside the slot except its input-length immediate. The actual `flatkc_p` SHA-256
+remains bound to its build manifest. Generated rootfs hashes likewise do not belong in the profile
+because environment public keys and policy are build inputs.
 
 Patches use repeated tables:
 
@@ -92,7 +97,9 @@ and must have equal non-zero length. Patch ranges for one target may not overlap
 2. Record a complete stock whitelist from trusted original media.
 3. Select the existing manifest, rootfs-envelope, firmware, and cipher strategies.
 4. Locate each patch independently and record its original bytes.
-5. Produce the patched per-binary, kernel ELF, and flatkc golden hashes.
+5. Produce the patched per-binary and kernel ELF golden hashes, then confirm the semantic flatkc
+   verifier accepts the generated container and rejects slot, stub, padding, and outside-slot
+   corruption.
 6. For a license-enabled build, use IDA to confirm the SKU, UUID, certificate-CN, public/private-key,
    trust-chain, and self-generated-marker gates, plus contract grammar, date semantics, header size,
    and container-length handling for that exact binary; do not copy offsets or contract syntax from

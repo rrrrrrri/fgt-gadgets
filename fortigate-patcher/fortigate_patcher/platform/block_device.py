@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import stat
@@ -57,7 +56,7 @@ class BlockDeviceTarget:
 
 @dataclass(frozen=True, slots=True)
 class BlockDeviceState:
-    """Identity, geometry, and exact partition-table fingerprint for a disk."""
+    """Identity, normalized geometry, and recovery metadata for a disk."""
 
     path: Path
     major_minor: str
@@ -67,8 +66,8 @@ class BlockDeviceState:
     serial: str
     wwn: str
     read_only: bool
+    partition_table_type: str
     partition_table: str
-    partition_table_sha256: str
     partitions: tuple[PartitionState, ...]
     active_mountpoints: tuple[str, ...] = ()
     active_holders: tuple[str, ...] = ()
@@ -184,6 +183,9 @@ def parse_lsblk_document(
     active_mountpoints, active_holders = _collect_subtree_usage(
         root, include_self_as_holder=False
     )
+    partition_table_type = _optional_string(root.get("pttype"))
+    if partition_table_type is None:
+        raise PlatformError("lsblk did not report a partition table type")
     children = root.get("children", [])
     if not isinstance(children, list):
         raise PlatformError("lsblk children field is invalid")
@@ -216,8 +218,8 @@ def parse_lsblk_document(
         serial=_optional_string(root.get("serial")) or "",
         wwn=_optional_string(root.get("wwn")) or "",
         read_only=read_only,
+        partition_table_type=partition_table_type,
         partition_table=partition_table,
-        partition_table_sha256=hashlib.sha256(partition_table.encode("utf-8")).hexdigest(),
         partitions=tuple(sorted(partitions, key=lambda value: value.number)),
         active_mountpoints=active_mountpoints,
         active_holders=active_holders,
@@ -281,7 +283,7 @@ class LinuxBlockDeviceInspector:
         """Return a fresh immutable snapshot of a whole block device."""
         device, document, major_minor, read_only = self._inspect_raw_block_device(
             requested_device,
-            "NAME,PATH,TYPE,SIZE,LOG-SEC,MODEL,SERIAL,WWN,FSTYPE,LABEL,MOUNTPOINTS,PARTN,START",
+            "NAME,PATH,TYPE,SIZE,LOG-SEC,MODEL,SERIAL,WWN,PTTYPE,FSTYPE,LABEL,MOUNTPOINTS,PARTN,START",
         )
         table = self._runner.run([self._runner.require("sfdisk"), "--dump", device]).stdout
         return parse_lsblk_document(
@@ -371,7 +373,7 @@ def calculate_layout(state: BlockDeviceState) -> LayoutPlan:
         raise PlatformError(f"target disk is read-only: {state.path}")
     if state.sector_size != 512:
         raise PlatformError(f"unsupported logical sector size {state.sector_size}; expected 512")
-    if "label: dos" not in state.partition_table.splitlines():
+    if state.partition_table_type != "dos":
         raise PlatformError("target disk must use an MBR/DOS partition table")
     partition1 = state.partition(1)
     partition2 = state.partition(2)

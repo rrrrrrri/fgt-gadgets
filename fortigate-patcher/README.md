@@ -12,8 +12,18 @@ The repository contains profiles for these FortiOS VM builds:
 
 ## Requirements
 
-The launcher requires Python 3.11 or newer. Additional Python dependencies and system
-utilities vary by operation; see [host requirements](docs/OPERATIONS.md#host-requirements).
+The launcher requires Python 3.11 or newer. Linux host operations support Debian/Ubuntu-family
+and RHEL-family distributions (including RHEL, Oracle Linux, Rocky Linux, AlmaLinux, CentOS, and
+Fedora); other operating systems are unsupported. Before running other commands on a target Linux
+host, run the root preflight check:
+
+```bash
+sudo ./fortigate-patcher host check
+```
+
+Additional Python dependencies and system utilities vary by operation; see
+[host requirements](docs/OPERATIONS.md#host-requirements) and
+[host preflight check](docs/OPERATIONS.md#host-preflight-check).
 
 ## Usage
 
@@ -64,10 +74,10 @@ the [environment directory](docs/SECURITY.md#credential-lifecycle) and any saved
 Disk operations require root privileges. [Planning](docs/OPERATIONS.md#disk-plan) reads the
 target disk without writing it, but creates files on the host, including `deployment-plan.json`.
 
-`disk apply` revalidates the complete disk hash, identity, size, sector size, partition table,
-stock files, build manifest, planned operations, and environment. It creates and verifies a
-compressed full-disk backup before the first write. Failure to persist either the backup or
-its sidecar stops the operation. If directory sync is unsupported, change the backup location.
+`disk apply` revalidates the complete disk hash, identity, size, sector size, normalized DOS
+partition layout, stock files, build manifest, planned operations, and environment. It creates and
+verifies a compressed full-disk backup before the first write. Failure to persist either the backup
+or its sidecar stops the operation. If directory sync is unsupported, change the backup location.
 Automatic recovery requires the same identifiable, writable and unused disk and the original
 verified backup. An uncertain check stops recovery for manual review. **Exit status 3 means
 the disk operation completed but report persistence was not confirmed. Do not repeat the write.**
@@ -90,6 +100,9 @@ set allowaccess ping https ssh telnet
 Shut down the FortiGate VM before attaching its disk to SP-SYS. Do not mount its partitions manually.
 
 ```bash
+# Verify supported Linux OS family, Python/cryptography, and required host tools first
+sudo ./fortigate-patcher host check --verbose
+
 # The device name below is an example, not a default. Verify the disk identity independently.
 lsblk
 

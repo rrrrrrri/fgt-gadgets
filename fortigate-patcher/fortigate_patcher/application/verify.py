@@ -139,7 +139,7 @@ def verify_image(
     if protected_rootfs == (directory / "rootfs.gz").read_bytes():
         raise VerificationError("patched rootfs unexpectedly equals stock rootfs")
     report_progress(progress, "image.verify", "verifying patched kernel invariants")
-    kernel = adapter.verify_flatkc(patched_flatkc, profile)
+    kernel = adapter.verify_flatkc(stock_flatkc, patched_flatkc, profile)
     if (directory / GRUB_CONFIG_NAME).read_bytes() != render_grub_config(profile):
         raise VerificationError("GRUB configuration does not match the selected profile")
     if policy.debug.gdb or policy.debug.gdbserver:

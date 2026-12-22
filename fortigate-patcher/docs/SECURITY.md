@@ -3,9 +3,11 @@
 ## Trust boundaries
 
 The selected firmware profile is a strict allowlist, not a hint. Stock hashes, embedded manifests,
-original patch bytes, patched binary goldens, kernel goldens, packaged asset hashes, build manifests,
-deployment plans, and deployed bytes are separate checks. A failure at any boundary stops the
-workflow.
+original patch bytes, patched binary goldens, kernel goldens, semantic flatkc slot/stub checks,
+packaged asset hashes, build manifests, deployment plans, and deployed bytes are separate checks.
+A failure at any boundary stops the workflow. Generated gzip container bytes are not treated as a
+cross-toolchain golden because valid DEFLATE output can vary; their decompressed content, allowed
+layout changes, and per-build artifact hash remain enforced.
 
 BusyBox, Dropbear and the debugger runtime are executable third-party inputs. The resource
 loader checks pinned hashes; the debugger archive also receives structural and compatibility

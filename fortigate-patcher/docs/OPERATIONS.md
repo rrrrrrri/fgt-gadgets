@@ -4,10 +4,13 @@ Relative paths in the examples start at `fortigate-patcher/`. No `PYTHONPATH` se
 
 ## Host requirements
 
+Linux host operations support **Debian/Ubuntu-family** (Ubuntu, Debian, Linux Mint, etc.) and
+**RHEL-family** (RHEL, Oracle Linux, Rocky Linux, AlmaLinux, CentOS, Fedora, etc.) distributions
+only; other operating systems are unsupported.
+
 The host code requires Python 3.11 or newer. License-enabled builds and verification require
-`cryptography`, including when they run as part of `disk plan` or `disk apply`.
-[requirements.txt](../requirements.txt) defines the installation range. Passing a runtime
-minimum-version check does not establish that a package falls within that range.
+`cryptography` 41.0.7 or newer, including when they run as part of `disk plan` or `disk apply`.
+[requirements.txt](../requirements.txt) declares this minimum without an artificial upper bound.
 
 System packages and virtual environments can provide different versions. Do not assume
 that a particular OS release supplies a compatible package or that a privileged process
@@ -15,22 +18,45 @@ shares the invoking user's Python environment.
 
 | Operation | External host commands |
 | --- | --- |
+| Host preflight check (`host check`) | Verifies OS family, `x86_64`, Python/`cryptography`, core commands, GRUB `i386-pc` modules, and `lsblk` capabilities (optional QEMU with `--with-qemu`) |
 | Profile inspection, rootfs decryption, image verification | None beyond the Python environment |
 | New environment during image build or disk planning | `ssh-keygen` |
 | Disk plan | `lsblk`, `sfdisk`, `blockdev`, `findmnt`, `mount`, `umount` |
-| Disk apply | Disk-plan utilities plus `zstd`, `dd`, `blkid`, `e2fsck`, `resize2fs`, `mkfs.ext4`, `partprobe`, `udevadm`, `grub-install`, `sync` |
+| Disk apply | Disk-plan utilities plus `zstd`, `dd`, `blkid`, `e2fsck`, `resize2fs`, `mkfs.ext4`, `partprobe`, `udevadm`, `sync`, and `grub-install` (Debian/Ubuntu) or `grub2-install` (RHEL) with `/usr/lib/grub/i386-pc/modinfo.sh` (`grub-pc-bin` / `grub2-pc-modules`) |
 | Manual disk restore | `lsblk`, `blockdev`, `findmnt`, `zstd`, `dd`, `partprobe`, `udevadm` |
-| Optional QEMU smoke test | `mke2fs`, `qemu-system-x86_64` |
+| Optional QEMU smoke test | `mke2fs` plus `qemu-system-x86_64` (Debian/Ubuntu) or `/usr/libexec/qemu-kvm` / `qemu-kvm` (RHEL) |
 
 Linux disk operations additionally require:
 
-- an `lsblk` implementation that supports the `MOUNTPOINTS` column and JSON tree output; and
+- an `lsblk` implementation that supports the `MOUNTPOINTS` and `PTTYPE` columns plus JSON tree
+  output; and
 - an `x86-64` Linux host for `disk apply` when SSH is enabled (host key generation executes the
   bundled static `x86-64` `dropbearmulti` binary).
 
+## Host preflight check
+
+Before running any operation on a Linux host, run the root-only preflight command under the same
+`sudo` / Python environment that will execute disk operations:
+
+```console
+sudo ./fortigate-patcher host check --verbose
+```
+
+Pass `--with-qemu` to treat optional QEMU smoke-test dependencies (`mke2fs` plus
+`qemu-system-x86_64` on Debian/Ubuntu or `/usr/libexec/qemu-kvm` / `qemu-kvm` on RHEL)
+as required, or `--json` for machine-readable output. The command verifies the OS family, `x86_64`
+architecture, Python version and `cryptography` primitives, every required command in `PATH`,
+`/usr/lib/grub/i386-pc/modinfo.sh`, and `lsblk` JSON/column support in one pass, printing
+distribution-appropriate `apt-get` or `dnf` install suggestions for any missing items. Exit status
+is `0` when all required checks pass and `1` otherwise.
+
+Because individual operational subcommands (`disk plan`, `disk apply`, `disk restore`, etc.) do
+not repeat the full preflight checklist upfront, running `sudo ./fortigate-patcher host check`
+first prevents discovering missing host tools midway through a workflow.
+
 ## Progress and diagnostics
 
-Long-running operations remain quiet by default. Pass `--verbose` to `rootfs decrypt`, `image
+Long-running operations remain quiet by default. Pass `--verbose` to `host check`, `rootfs decrypt`, `image
 build`, `image verify`, `disk plan`, `disk apply`, `disk restore`, or `qemu smoke` to show:
 
 - elapsed time and the current application stage;
@@ -84,7 +110,8 @@ for review.
 ```
 
 Verification requires the exact manifest file set, checks every byte count and SHA-256, reruns the
-stock-manifest strategy, verifies kernel and userland goldens, decrypts the generated rootfs,
+stock-manifest strategy, verifies the exact profile-derived kernel and flatkc slot/stub semantics,
+checks userland goldens, decrypts the generated rootfs,
 reconstructs its expected policy payload, checks for SSH private keys and verifies the public-key
 fingerprint, validates the debugger archive, and checks the exact GRUB configuration. When a VM
 license is present, verification independently parses and decrypts its single-block container,
@@ -120,7 +147,9 @@ and environment on the host. The default environment path uses the process's hom
 Planning hashes the whole disk before and after the read-only work. It mounts partition 1
 and, when reusing it, partition 4 with journal replay disabled for ext3/ext4 (`ro,noload`).
 It saves `deployment-plan.json` only after unmounting and checking the disk again. Review
-`device`, `layout`, `environment`, `paths` and `operations`. The plan is not a backup.
+`device`, `layout`, `environment`, `paths` and `operations`. Partition-table comparison uses
+`lsblk`'s normalized DOS type and partition geometry rather than the formatting of `sfdisk` text.
+The plan is not a backup. Schema-1 plans are not accepted; rerun `disk plan` after upgrading.
 
 ## Disk apply
 
@@ -157,7 +186,10 @@ by the new policy or profile (such as `FGT_PATCH/gdb-runtime`, `FGT_PATCH/identi
 feature set. The tool copies `flatkc_p` to partition 1 and `rootfs_p.gz`, the expanded debugger
 runtime, and environment-specific Dropbear host identity to partition 4. A profile-selected VM
 license is copied to partition 1 as `etc/vm.lic` with mode 0600; it appears as `/data/etc/vm.lic`
-(and through `/etc`) in FortiOS. GRUB is installed to the whole disk. Each copied file
+(and through `/etc`) in FortiOS. BIOS `i386-pc` GRUB is installed to the whole disk using
+`grub-install` on Debian/Ubuntu hosts (`boot-patch/grub/grub.cfg`) or `grub2-install` on RHEL-family
+hosts (`boot-patch/grub2/grub.cfg`), and any inactive sibling directory from a prior cross-distro
+deployment is cleaned up after verification. Each copied file
 (`flatkc_p`, `rootfs_p.gz`, `etc/vm.lic`, Dropbear host keys, and `grub.cfg`) is compared by size
 and SHA-256, the debugger runtime archive is verified by SHA-256/structure/compatibility patch
 before extraction and checked after extraction for required executables plus its `.runtime-sha256`
@@ -244,7 +276,8 @@ The direct-kernel smoke test creates isolated generated files and never writes t
   --verbose
 ```
 
-It requires `mke2fs` and `qemu-system-x86_64`, boots `flatkc_p` with `rootfs_p.gz`, and fails unless
+It requires `mke2fs` and x86-64 QEMU (`qemu-system-x86_64` on Debian/Ubuntu, or
+`/usr/libexec/qemu-kvm` / `qemu-kvm` / `qemu-system-x86_64` on RHEL), boots `flatkc_p` with `rootfs_p.gz`, and fails unless
 the kernel reaches `/init` without an integrity error or panic. This check is optional and does not
 replace booting the deployed disk in its intended isolated VM. It proves boot and static artifact
 integrity, not the final Web UI, resource quota, or HA behavior.

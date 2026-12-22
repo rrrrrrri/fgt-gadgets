@@ -12,6 +12,7 @@ from fortigate_patcher.application.profiles import resolve_profile
 from fortigate_patcher.domain.errors import PlatformError
 from fortigate_patcher.domain.manifest import BUILD_MANIFEST_NAME, load_build_manifest
 from fortigate_patcher.domain.progress import ProgressCallback, report_progress
+from fortigate_patcher.platform.host import HostOSInfo, resolve_qemu_executable
 from fortigate_patcher.platform.process import Runner, SubprocessRunner
 from fortigate_patcher.platform.qemu import QemuRunResult, run_qemu
 
@@ -36,6 +37,7 @@ def qemu_smoke(
     runner: Runner | None = None,
     timeout_seconds: float = 90,
     progress: ProgressCallback | None = None,
+    host_os: HostOSInfo | None = None,
 ) -> SmokeResult:
     """Verify a build, create an isolated raw scan disk, and boot its kernel/rootfs."""
     if timeout_seconds <= 0:
@@ -73,7 +75,7 @@ def qemu_smoke(
     report_progress(progress, "qemu.smoke", "assembling the partitioned raw disk image")
     _create_partitioned_disk(filesystem, disk_image)
     arguments: list[str | Path] = [
-        runner.require("qemu-system-x86_64"),
+        resolve_qemu_executable(runner, host_os=host_os),
         "-nodefaults",
         "-M",
         "q35",

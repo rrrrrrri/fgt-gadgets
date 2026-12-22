@@ -172,7 +172,7 @@ def profile_from_mapping(document: Mapping[str, Any], source: str = "<memory>") 
     _check_allowed_keys(stock_data, {"files"}, "stock", source)
     _check_allowed_keys(
         invariant_data,
-        {"original", "patched", "patched_kernel_sha256", "patched_flatkc_sha256"},
+        {"original", "patched", "patched_kernel_sha256"},
         "invariants",
         source,
     )
@@ -222,7 +222,6 @@ def profile_from_mapping(document: Mapping[str, Any], source: str = "<memory>") 
         expected_original_files=_string_map(_table(invariant_data, "original", source), source),
         expected_patched_files=_string_map(_table(invariant_data, "patched", source), source),
         expected_patched_kernel_sha256=_string(invariant_data, "patched_kernel_sha256", source),
-        expected_patched_flatkc_sha256=_string(invariant_data, "patched_flatkc_sha256", source),
         outputs=OutputSpec(
             flatkc=_string(output_data, "flatkc", source),
             rootfs=_string(output_data, "rootfs", source),

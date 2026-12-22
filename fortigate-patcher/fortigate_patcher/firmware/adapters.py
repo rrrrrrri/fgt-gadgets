@@ -23,7 +23,12 @@ class _PatchFlatkcFn(Protocol):
 
 
 class _VerifyFlatkcFn(Protocol):
-    def __call__(self, flatkc: bytes, profile: FirmwareProfile) -> bytes: ...
+    def __call__(
+        self,
+        stock_flatkc: bytes,
+        patched_flatkc: bytes,
+        profile: FirmwareProfile,
+    ) -> bytes: ...
 
 
 class _BuildRootfsFn(Protocol):

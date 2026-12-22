@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 profile_id = "fortios-8.0.0-build0167"
 fortios_version = "8.0.0"
 build = "0167"
@@ -49,7 +49,6 @@ kernel_args = "ro panic=5 endbase=0xA0000 console=ttyS0,115200 earlyprintk=seria
 
 [invariants]
 patched_kernel_sha256 = "42be77b9f5b1e2539ac5a001c0781cef4ce93c3e05f41f064eab5196d57124e7"
-patched_flatkc_sha256 = "320d42de0cad29227b7b0682b66f7458701a3d8e76546b6a56c6d292b7d06d4d"
 
 [invariants.original]
 "sbin/init" = "e331698676ffa97c3925c816348b5e74b268b4b95f4d266fc6653e61d31c713f"

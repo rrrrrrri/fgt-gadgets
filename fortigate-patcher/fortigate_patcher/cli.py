@@ -12,6 +12,7 @@ from typing import TextIO
 from .application.build import build_image, validate_build_directories
 from .application.decrypt import decrypt_rootfs_file
 from .application.disk import apply_disk_plan, create_disk_plan, restore_disk
+from .application.host import check_host, format_host_check_text, host_check_to_dict
 from .application.profiles import get_profile_registry, resolve_profile
 from .application.qemu import qemu_smoke
 from .application.verify import verify_image
@@ -47,6 +48,23 @@ def create_parser() -> argparse.ArgumentParser:
     profile_commands.add_parser("list", help="list supported profiles")
     profile_show = profile_commands.add_parser("show", help="show one validated profile")
     profile_show.add_argument("profile")
+
+    host = commands.add_parser("host", help="check host OS and external tool readiness")
+    host_commands = host.add_subparsers(dest="host_command", required=True)
+    host_check = host_commands.add_parser(
+        "check", help="verify supported Linux OS family and required host dependencies"
+    )
+    host_check.add_argument(
+        "--with-qemu",
+        action="store_true",
+        help="require optional QEMU smoke-test dependencies (mke2fs and x86-64 QEMU)",
+    )
+    host_check.add_argument(
+        "--json",
+        action="store_true",
+        help="emit the host check report as JSON",
+    )
+    _add_verbose_option(host_check)
 
     rootfs = commands.add_parser("rootfs", help="work with protected rootfs containers")
     rootfs_commands = rootfs.add_subparsers(dest="rootfs_command", required=True)
@@ -111,6 +129,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "profile":
             return _profile_command(args)
+        if args.command == "host":
+            return _host_command(args, progress)
         if args.command == "rootfs":
             return _rootfs_command(args, progress)
         if args.command == "image":
@@ -137,6 +157,15 @@ def _profile_command(args: argparse.Namespace) -> int:
     profile = registry.resolve(args.profile)
     print(json.dumps(_profile_document(profile), indent=2, sort_keys=True))
     return 0
+
+
+def _host_command(args: argparse.Namespace, progress: ProgressCallback | None) -> int:
+    result = check_host(with_qemu=args.with_qemu, progress=progress)
+    if args.json:
+        print(json.dumps(host_check_to_dict(result), indent=2, sort_keys=True))
+    else:
+        print(format_host_check_text(result))
+    return 0 if result.ok else 1
 
 
 def _rootfs_command(args: argparse.Namespace, progress: ProgressCallback | None) -> int:

@@ -117,7 +117,7 @@ class SubprocessRunner:
         return resolved
 
 
-def require_root() -> None:
+def require_root(operation: str = "disk operations") -> None:
     """Require direct root execution; commands never invoke sudo internally."""
     if not hasattr(os, "geteuid") or os.geteuid() != 0:
-        raise PlatformError("disk operations must be run as root; sudo is never invoked internally")
+        raise PlatformError(f"{operation} must be run as root; sudo is never invoked internally")

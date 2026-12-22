@@ -7,7 +7,7 @@ import shutil
 import uuid
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
@@ -724,7 +724,7 @@ def _planned_device(state: BlockDeviceState, content_sha256: str) -> PlannedDevi
         serial=state.serial,
         wwn=state.wwn,
         content_sha256=content_sha256,
-        partition_table_sha256=state.partition_table_sha256,
+        partition_table_type=state.partition_table_type,
         partitions=tuple(
             PlannedPartition(
                 number=value.number,
@@ -777,7 +777,11 @@ def _planned_operations(
 
 
 def _require_same_device_snapshot(before: BlockDeviceState, after: BlockDeviceState) -> None:
-    if before != after:
+    if (
+        replace(before, partition_table="") != replace(after, partition_table="")
+        or _planned_layout(calculate_layout(before))
+        != _planned_layout(calculate_layout(after))
+    ):
         raise PlanError("device identity or partition table changed during planning")
 
 

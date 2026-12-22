@@ -5,13 +5,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import math
-import re
 import struct
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as metadata_version
 from typing import TYPE_CHECKING, Any
 
 from fortigate_patcher.domain.errors import FirmwareError
@@ -20,7 +17,6 @@ if TYPE_CHECKING:
     from cryptography import x509
     from cryptography.hazmat.primitives.asymmetric import rsa
 
-MIN_CRYPTOGRAPHY_VERSION = (41, 0)
 RSA_BITS = 2048
 RSA_EXPONENT = 65537
 CERT_NOT_VALID_BEFORE = datetime(2020, 1, 1, tzinfo=UTC)
@@ -32,12 +28,11 @@ _PRIME_BYTES = RSA_BITS // 16
 _PRIME_ROUNDS = 64
 _MAX_PRIME_ATTEMPTS = 1_000_000
 _MIN_PRIME_DIFFERENCE = 1 << (RSA_BITS // 2 - 100)
-_VERSION_PAIR_PATTERN = re.compile(r"^(\d+)\.(\d+)")
 
 
 @dataclass(frozen=True, slots=True)
 class CryptographyModules:
-    """Lazily imported cryptography primitives validated against the minimum version."""
+    """Lazily imported cryptography primitives for VM-license operations."""
 
     x509: Any
     InvalidSignature: type[Exception]
@@ -53,29 +48,8 @@ class CryptographyModules:
     SignatureAlgorithmOID: Any
 
 
-def _parse_version_pair(raw: str) -> tuple[int, int] | None:
-    match = _VERSION_PAIR_PATTERN.match(raw.strip())
-    if match is None:
-        return None
-    return int(match.group(1)), int(match.group(2))
-
-
 def load_cryptography() -> CryptographyModules:
-    """Import cryptography lazily and require at least version 41.0."""
-    try:
-        installed = metadata_version("cryptography")
-    except PackageNotFoundError:
-        installed = None
-    parsed = _parse_version_pair(installed) if installed is not None else None
-    if parsed is None or parsed < MIN_CRYPTOGRAPHY_VERSION:
-        detected = installed or "not installed"
-        min_text = f"{MIN_CRYPTOGRAPHY_VERSION[0]}.{MIN_CRYPTOGRAPHY_VERSION[1]}"
-        raise FirmwareError(
-            f"fortios-vm-license-v2 requires cryptography >= {min_text} "
-            f"(detected {detected}); install python3-cryptography via your OS package manager "
-            "or create a virtualenv: python3 -m venv .venv && "
-            ".venv/bin/pip install -r requirements.txt"
-        )
+    """Import cryptography lazily for VM-license operations."""
     try:
         from cryptography import x509
         from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
@@ -85,7 +59,8 @@ def load_cryptography() -> CryptographyModules:
         from cryptography.x509.oid import NameOID, SignatureAlgorithmOID
     except ImportError as exc:
         raise FirmwareError(
-            f"cryptography {installed} metadata is present but the package cannot be imported: "
+            "fortios-vm-license-v2 requires the cryptography package "
+            "(see requirements.txt and docs/OPERATIONS.md#host-requirements): "
             f"{exc}"
         ) from exc
     return CryptographyModules(
