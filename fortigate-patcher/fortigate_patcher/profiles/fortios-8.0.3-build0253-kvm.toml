@@ -1,0 +1,174 @@
+schema_version = 1
+profile_id = "fortios-8.0.3-build0253-kvm"
+fortios_version = "8.0.3"
+build = "0253"
+firmware_adapter = "fortios-v8-vm64"
+manifest_strategy = "filechecksum"
+
+[rootfs_envelope]
+adapter = "fortios-v8-rsa-trailer"
+public_key_blob_va = 0xffffffff8179b1a0
+public_key_blob_length = 270
+public_key_xor_va = 0xffffffff8179b2c0
+public_key_xor_length = 32
+signature_length = 256
+
+[cipher]
+algorithm = "fortios-v8-stream"
+carry_ksa_accumulator = true
+index_left_shift = 3
+index_right_shift = 5
+
+[outputs]
+flatkc = "flatkc_p"
+rootfs = "rootfs_p.gz"
+
+[license]
+adapter = "fortios-vm-license-v2"
+output = "etc/vm.lic"
+sku = "FGVMUL"
+contract = "AVDB:1:20200101:20991231,NIDS:1:20200101:20991231,FURL:1:20200101:20991231,FMWR:1:20200101:20991231,SPAM:1:20200101:20991231,DLDB:1:20200101:20991231,IOTH:1:20200101:20991231,ISSS:1:20200101:20991231,ZHVO:1:20200101:20991231,FGSA:1:20200101:20991231,SWNM:1:20200101:20991231,SWOS:1:20200101:20991231"
+
+[grub]
+kernel_args = "ro panic=5 endbase=0xA0000 console=ttyS0,115200 earlyprintk=serial,ttyS0,115200 root=/dev/ram0 ramdisk_size=65536 swiotlb=98304 maxcpus=2147483647 ignore_loglevel"
+
+[stock.files]
+"datafs.tar.gz" = "cdbd92a014fe2e3ebff949b8146d5eb5fbcacb0a29dba66e5395f5eb04f27e2d"
+"filechecksum" = "e5c3e04fce3d227152fd8a1e629b04f81aebbed9fc557db0074cb05986b9c82a"
+"flatkc" = "79de58464170b0db851f940bf270350eb2ce6439a102cc6c7f086300c0646fae"
+"flatkc.chk" = "09f2f0f65bd6fa35fadc04c5199d001db5614f6aef12737429f2a382a6dce20c"
+"flatkc.sig" = "552b4251a1acc2ff6ee6cb0a96a3a70ceac4610f8bbfd09e6933123869d89f81"
+"hash_bin.sha256" = "7eb35aa0c0ef8f0fa70bc14e73fb6459331e506970514a8efc9c204c1d02de90"
+"lib/libav.so" = "50791e0ad972aeb99a104ec3c0d0c89c096da0f5e6ccfa80964468e43e9a492c"
+"lib/libav.so.x" = "03063ec2d00ed474f7a56601fde0fcc428e3b39958f64509a64fe37503e0e2e6"
+"lib/libips.so" = "e6434f0cfc139c193f553b6ebb0fd00e09bc0c6a07ff3814f872c462719ccc76"
+"lib/libips.so.x" = "c089d0bd1fd997bc8543d01e3c6bcb743b1099bcd0fd338ce0aa81afd34a3ca8"
+"rootfs.gz" = "3a13ad12f0c822d17ded90bf97f384ab3ce73eb9d999635eac42bf93b4c216cb"
+"rootfs.gz.chk" = "29a3895165383ef531d1b63cf00db879e745f7638ab2a9d9ec13c490f58f526e"
+
+[invariants]
+patched_kernel_sha256 = "d390003fb5285774989607aebc05a9d960f79bd372cb3b0fbcd0e57fd3df9701"
+patched_flatkc_sha256 = "39b05676430d7b5f212669fcd801828fab4e185082831101b159562f027109fb"
+
+[invariants.original]
+"sbin/init" = "1c4f25478f12b46d5a885487d2f3f53b5b8a4831d30ef7c90910e9b6da5cadff"
+"bin/init" = "f6f5f847de38ba1797d5559baaffa8d753d6d5c5b32cde4642dc192005bbfee6"
+"lib/libncfg.so" = "832d21398b2686d08b78e6ae2a4d7b93b8654c026a5840adb2562800b2d06d36"
+"lib/libsysapi.so" = "68feb49df927029fbf77c05c1e968bbfd3235241fc18a478ef49db03931d3a50"
+"lib/libosapi.so" = "a24b2b1b47ab552a7d94f0832932fb21b3d82d09b692cc098a7f92419bde02ae"
+
+[invariants.patched]
+"sbin/init" = "17350fe85e185c503ea9130d4cb08da79d05a614f2a49f8db354e2c09ea636ff"
+"bin/init" = "f6f5f847de38ba1797d5559baaffa8d753d6d5c5b32cde4642dc192005bbfee6"
+"lib/libncfg.so" = "83a0cc7f9be9ea09f732de0b97ccd3c139e7bf3e96d0b26c79d7cea85dc4c211"
+"lib/libsysapi.so" = "2c1766650432309d3fd625b122ed51afda59141f53c6f0958fb3f9cbb0f959de"
+"lib/libosapi.so" = "d24e040437cc0c918caf624cc4f262e4610820167f10d6f59ff1ff8586336855"
+
+[[userland_patches]]
+target = "sbin/init"
+label = "early init handoff"
+offset = 0x1b6c
+expected = "2f62696e2f696e697400"
+replacement = "2f62696e2f77696e6900"
+
+[[userland_patches]]
+target = "lib/libncfg.so"
+label = "ncfg_check_sysfile_integrity"
+offset = 0x89bb0
+expected = "554889e54157"
+replacement = "b801000000c3"
+
+[[userland_patches]]
+target = "lib/libsysapi.so"
+label = "ftnt_code_signing_verify_sig"
+offset = 0x546730
+expected = "554889e54157"
+replacement = "b801000000c3"
+
+[[userland_patches]]
+target = "lib/libosapi.so"
+label = "license SKU whitelist bypass"
+offset = 0x92150
+expected = "0f853e010000"
+replacement = "909090909090"
+
+[[userland_patches]]
+target = "lib/libosapi.so"
+label = "license UUID binding bypass"
+offset = 0x92270
+expected = "740b"
+replacement = "eb0b"
+
+[[userland_patches]]
+target = "lib/libosapi.so"
+label = "license self-signed trust-result bypass"
+offset = 0xa5554
+expected = "85c00f8ee8000000"
+replacement = "e9de000000909090"
+
+[[userland_patches]]
+target = "lib/libosapi.so"
+label = "license self-generated marker bypass"
+offset = 0x8d710
+expected = "554889e54156"
+replacement = "b800000000c3"
+
+[[kernel_patches]]
+label = "P1_fos_ima_signature_verification"
+offset = 0x56cabc
+expected = "0f8644000000"
+replacement = "e94500000090"
+
+[[kernel_patches]]
+label = "P2_initrd_integrity"
+offset = 0x190f7cb
+expected = "74"
+replacement = "eb"
+
+[[kernel_patches]]
+label = "P3_tpm_measurement"
+offset = 0x56d9dd
+expected = "554889e541554154534883ec38"
+replacement = "31c0c390909090909090909090"
+
+[[kernel_patches]]
+label = "P4a_runtime_enforcement"
+offset = 0x56b610
+expected = "554889e5"
+replacement = "31c0c390"
+
+[[kernel_patches]]
+label = "P4b_runtime_enforcement"
+offset = 0x56b9b4
+expected = "554889e5"
+replacement = "31c0c390"
+
+[[kernel_patches]]
+label = "P4c_runtime_enforcement"
+offset = 0x56bd4d
+expected = "554889e5"
+replacement = "31c0c390"
+
+[[kernel_patches]]
+label = "P5a_lsm_ptrace_access_check"
+offset = 0x558497
+expected = "554889e54155"
+replacement = "31c0c3909090"
+
+[[kernel_patches]]
+label = "P5b_lsm_ptrace_traceme"
+offset = 0x5584df
+expected = "554889e54154"
+replacement = "31c0c3909090"
+
+[[kernel_patches]]
+label = "P6a_ptrace_legacy_write_filter"
+offset = 0x2ff2ba
+expected = "48b870a2008501000000"
+replacement = "48b80000000000000000"
+
+[[kernel_patches]]
+label = "P6b_ptrace_extended_write_filter"
+offset = 0x2ff3b5
+expected = "4981fc00420000"
+replacement = "e918ffffff9090"
