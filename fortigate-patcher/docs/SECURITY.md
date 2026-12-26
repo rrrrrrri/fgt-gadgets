@@ -85,11 +85,14 @@ symlink to `/data/etc`. The guest bootstrap therefore waits for that mount befor
 locked root account and authorized key. It emits `FGT_PATCHER_ACCOUNT_READY data=/data` only after
 the late account overlay succeeds; Dropbear is not started if the overlay fails.
 
-The bootstrap reads host keys from the separate read-only patch partition and emits
-`FGT_PATCHER_SSH_READY port=<port>` only after daemonized Dropbear has created its PID file and is
-still alive. It then emits `FGT_PATCHER_READY environment=<uuid>` after startup processing. A failed
-account overlay or daemon launch produces `FGT_PATCHER_SSH_FAILED` and a status instead of silently
-hiding the failure.
+The bootstrap mounts the patch partition under `/mnt` so a FortiOS `/tmp` remount cannot hide it,
+and waits for early userspace to settle before starting Dropbear. It emits
+`FGT_PATCHER_SSH_READY port=<port>` only after the daemonized Dropbear PID is alive and owns the
+listening socket on the configured SSH port. It retries startup failures and supervises the
+listener, emitting `FGT_PATCHER_SSH_FAILED` with a status such as `media-unavailable`,
+`port-not-dropbear`, or `retry-exhausted` when the listener cannot be established. It then emits
+`FGT_PATCHER_READY environment=<uuid>` after startup processing. A failed account overlay or daemon
+launch produces `FGT_PATCHER_SSH_FAILED` and a status instead of silently hiding the failure.
 
 ## Unsafe features
 

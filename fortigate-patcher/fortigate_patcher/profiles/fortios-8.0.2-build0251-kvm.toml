@@ -39,10 +39,6 @@ kernel_args = "ro panic=5 endbase=0xA0000 console=ttyS0,115200 earlyprintk=seria
 "flatkc.chk" = "c5e0c312b0063ccb8f249a0117434cea859253e03575d46274f96d58b7ab9654"
 "flatkc.sig" = "adb29046be44d141f1019c68b865360b0747a30852591f10808e56d3fd78f8a4"
 "hash_bin.sha256" = "fcb7e97b20e6d7261600a39741d159798f1e5b3180782d577d0add6119bc6e55"
-"lib/libav.so" = "50791e0ad972aeb99a104ec3c0d0c89c096da0f5e6ccfa80964468e43e9a492c"
-"lib/libav.so.x" = "03063ec2d00ed474f7a56601fde0fcc428e3b39958f64509a64fe37503e0e2e6"
-"lib/libips.so" = "e6434f0cfc139c193f553b6ebb0fd00e09bc0c6a07ff3814f872c462719ccc76"
-"lib/libips.so.x" = "c089d0bd1fd997bc8543d01e3c6bcb743b1099bcd0fd338ce0aa81afd34a3ca8"
 "rootfs.gz" = "5cd0dde64df11e4fead53a511f2380f818f19c40502ad94d7fb33c765b336cb6"
 "rootfs.gz.chk" = "d03b9bfcc740383bb495ff467f8726bf3285323ebc911de419fbbdd3499eb702"
 
